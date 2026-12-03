@@ -35,6 +35,8 @@ const calculateMetadata: CalculateMetadataFunction<Props> = async ({props}) => {
 Combine it with `getVideoDimensions()` from [get-video-dimensions.md](get-video-dimensions.md):
 
 ```tsx
+import {CalculateMetadataFunction} from 'remotion';
+import {getVideoDuration} from './get-video-duration';
 import {getVideoDimensions} from './get-video-dimensions';
 
 const calculateMetadata: CalculateMetadataFunction<Props> = async ({props}) => {

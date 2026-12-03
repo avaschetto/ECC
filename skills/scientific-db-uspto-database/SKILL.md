@@ -1,6 +1,6 @@
 ---
 name: scientific-db-uspto-database
-description: USPTO patent and trademark data workflow for official record lookup, PatentSearch queries, TSDR checks, assignment data, and reproducible IP research logs. Use when a task needs official United States patent or trademark records from USPTO systems.
+description: USPTO patent and trademark data workflow for official record lookup, PatentsView bulk data (the PatentSearch API is paused), TSDR checks, assignment data, and reproducible IP research logs. Use when a task needs official United States patent or trademark records from USPTO systems.
 metadata:
   origin: community
 ---
@@ -66,13 +66,15 @@ the current USPTO API Manager instructions and rate-limit guidance.
 > status. Check the notice and the USPTO PatentsView page for the current state
 > before planning any PatentSearch call.
 
-Use PatentSearch for broad patent and pre-grant publication search when the
-question is about trends, inventors, assignees, classifications, dates, or
-portfolio slices.
+When the API is available, use PatentSearch for broad patent and pre-grant
+publication search when the question is about trends, inventors, assignees,
+classifications, dates, or portfolio slices.
 
 Workflow:
 
-1. Identify the endpoint from the current PatentSearch reference or Swagger UI.
+1. Identify the endpoint from the PatentSearch reference the USPTO publishes
+   when the API returns (the former reference is not available while it is
+   paused).
 2. Build a JSON query with explicit filters.
 3. Request only the fields needed for the analysis.
 4. Sort and paginate deterministically.
@@ -165,7 +167,7 @@ Every USPTO research pass should include a log table:
 ```markdown
 | Source | Date searched | Identifier/query | Filters | Results | Notes |
 | --- | --- | --- | --- | ---: | --- |
-| PatentSearch | 2026-05-11 | `assignee=Alphabet AND date>=2024` | patent endpoint | 118 | API docs checked before run |
+| PatentsView bulk data (ODP) | 2026-05-11 | `assignee=Alphabet AND date>=2024` | granted patents table | 118 | data release and dictionary version recorded |
 | TSDR | 2026-05-11 | `serial=90000000` | status only | 1 | API-key flow, no document bulk pull |
 ```
 

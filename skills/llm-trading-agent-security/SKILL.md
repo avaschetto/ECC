@@ -75,18 +75,28 @@ Run the check and the record in one database transaction with a row lock, persis
 
 ### Slippage bound on-chain, simulate before signing, confirm before sending
 
-Simulation alone does not protect a swap from slippage: state changes between the `eth_call` and block inclusion, and a sandwich attacker exploits exactly that gap. The protection is the minimum output encoded in the transaction calldata (`amountOutMin`, or `amountOutMinimum` on V3-style routers) together with a short `deadline`, enforced by the router on-chain. Read both from the calldata of the transaction about to be signed, and check its destination and chain, rather than trusting values passed alongside it. Simulation is an extra check that catches reverts and obviously wrong results before anything is signed.
+Simulation alone does not protect a swap from slippage: state changes between the `eth_call` and block inclusion, and a sandwich attacker exploits exactly that gap. The protection is the minimum output encoded in the transaction calldata (`amountOutMin`, or `amountOutMinimum` on V3-style routers) together with a short `deadline`, enforced by the router on-chain. Read both from the calldata of the transaction about to be signed, together with the recipient of the output, the output token and the input amount, and check its destination and chain, rather than trusting values passed alongside it. Simulation is an extra check that catches reverts and obviously wrong results before anything is signed.
+
+The example decodes direct calls to Uniswap V2 `Router02` (`swapExact*` functions) and to the V3 `SwapRouter` (`exactInputSingle` / `exactInput`), whose parameters carry `deadline`. It rejects everything else. Exact-output swaps (`swapTokensForExact*`, `exactOutput*`) bound the input with `amountInMax` / `amountInMaximum` instead of the output and need their own check. `SwapRouter02` has no `deadline` in its swap parameters and is normally called through `multicall(deadline, data)`: supporting it means decoding each inner call in `data` with the `IV2SwapRouter` / `IV3SwapRouter` ABI and taking the deadline from the `multicall` arguments.
 
 ```python
 import time
 from web3 import Web3
 
 MAX_DEADLINE_SECONDS = 300
+V2_EXACT_IN = {
+    "swapExactTokensForTokens", "swapExactETHForTokens", "swapExactTokensForETH",
+    "swapExactTokensForTokensSupportingFeeOnTransferTokens",
+    "swapExactETHForTokensSupportingFeeOnTransferTokens",
+    "swapExactTokensForETHSupportingFeeOnTransferTokens",
+}
+V3_EXACT_IN = {"exactInputSingle", "exactInput"}
 
 class SlippageError(Exception):
     pass
 
-async def prepare_swap(self, tx: dict, expected_min_out: int) -> dict:
+async def prepare_swap(self, tx: dict, order) -> dict:
+    # order: what the strategy decided (token_out, amount_in, min_out).
     # Check the transaction that will be signed, not values passed beside it.
     if tx.get("chainId") != self.chain_id:
         raise SlippageError(f"Unexpected chainId {tx.get('chainId')}")
@@ -94,24 +104,41 @@ async def prepare_swap(self, tx: dict, expected_min_out: int) -> dict:
         raise SlippageError(f"Unexpected destination {tx['to']}")
 
     # Decode the calldata with the router's ABI (web3.py contract object).
-    _func, args = self.router.decode_function_input(tx["data"])
-    swap = args.get("params", args)  # V3-style routers take a struct
-    min_out = swap.get("amountOutMin", swap.get("amountOutMinimum", 0))
-    if min_out <= 0 or min_out < expected_min_out:
+    func, args = self.router.decode_function_input(tx["data"])
+    name = func.fn_name
+    if name in V2_EXACT_IN:  # Uniswap V2 Router02
+        swap = args
+        recipient, token_out, min_out = swap["to"], swap["path"][-1], swap["amountOutMin"]
+        amount_in = tx.get("value", 0) if "ETHFor" in name else swap["amountIn"]
+    elif name in V3_EXACT_IN:  # Uniswap V3 SwapRouter, struct argument
+        swap = args["params"]
+        recipient, amount_in, min_out = swap["recipient"], swap["amountIn"], swap["amountOutMinimum"]
+        # exactInput encodes the route as bytes: the output token is the last 20 bytes
+        token_out = swap["tokenOut"] if name == "exactInputSingle" else "0x" + swap["path"][-20:].hex()
+    else:
+        raise SlippageError(f"Unsupported router function {name}: only direct exact-input swaps are checked")
+
+    if Web3.to_checksum_address(recipient) != self.wallet_address:
+        raise SlippageError(f"Output goes to {recipient}, not to the agent wallet")
+    if Web3.to_checksum_address(token_out) != Web3.to_checksum_address(order.token_out):
+        raise SlippageError(f"Unexpected output token {token_out}")  # WETH for *ForETH swaps
+    if amount_in != order.amount_in:
+        raise SlippageError(f"Input amount {amount_in} does not match the order")
+    if min_out <= 0 or min_out < order.min_out:
         raise SlippageError("amountOutMin missing or below policy in calldata")
-    if not 0 < swap.get("deadline", 0) - time.time() <= MAX_DEADLINE_SECONDS:
+    if not 0 < swap["deadline"] - time.time() <= MAX_DEADLINE_SECONDS:
         raise SlippageError("deadline missing, expired or too far ahead")
 
     sim_result = await self.w3.eth.call(tx)  # read-only, nothing is broadcast
     actual_out = decode_swap_output(sim_result)  # decode with the router's ABI
-    if actual_out < expected_min_out:
-        raise SlippageError(f"Simulation: {actual_out} < {expected_min_out}")
+    if actual_out < order.min_out:
+        raise SlippageError(f"Simulation: {actual_out} < {order.min_out}")
 
     return tx  # unsigned: signing is a separate step
 
 async def submit_after_confirmation(self, tx: dict, confirmation) -> bytes:
-    # A human has approved this exact transaction (chain, destination, asset,
-    # amount, min out), or it falls under an on-chain policy the user configured.
+    # A human has approved this exact transaction (chain, destination, recipient,
+    # asset, amount, min out), or it falls under an on-chain policy the user configured.
     confirmation.require_matches(tx)
     return await self.signer.sign_and_send(tx)  # signer lives outside the agent process
 ```
@@ -162,6 +189,7 @@ A private RPC hides the transaction from the public mempool; it does not replace
 - External data is sanitized before entering the LLM context
 - Spend limits are enforced independently from model output
 - `amountOutMin` and a deadline are in every swap's calldata
+- The swap's recipient, output token and input amount in the calldata match the order
 - Transactions are simulated before signing
 - Every real transaction requires explicit human confirmation of the exact action, or runs under an on-chain policy the user configured
 - Circuit breakers halt on drawdown or invalid state
