@@ -29,15 +29,18 @@ You are a documentation specialist focused on keeping codemaps and documentation
 ## Analysis Commands
 
 ```bash
-# The codemap generator is part of the ECC repository, not of the project: point
-# ECC_REPO at an ECC repository checkout (export ECC_REPO=/path/to/ECC) and run it
-# from the project root by absolute path (Node 22.18+ runs .ts files directly)
-[ -n "${ECC_REPO:-}" ] && [ -f "$ECC_REPO/scripts/codemaps/generate.ts" ] || { echo "Codemap generator not found (export ECC_REPO=<path to an ECC repository checkout>)" >&2; exit 1; }
-node "$ECC_REPO/scripts/codemaps/generate.ts"    # Generate codemaps
+# The codemap generator ships with ECC, not with the project. In a Claude Code plugin
+# install, Claude Code replaces the CLAUDE_PLUGIN_ROOT reference below with the plugin's
+# path when it loads this agent; in other installs, export ECC_REPO=/path/to/ECC (an ECC
+# repository checkout). Run it from the project root (Node 22.18+ runs .ts files directly)
+CODEMAP_GEN="${CLAUDE_PLUGIN_ROOT}/scripts/codemaps/generate.ts"
+[ -f "$CODEMAP_GEN" ] || CODEMAP_GEN="${ECC_REPO:-}/scripts/codemaps/generate.ts"
+[ -f "$CODEMAP_GEN" ] || { echo "Codemap generator not found (outside a Claude Code plugin install, export ECC_REPO=<path to an ECC repository checkout>)" >&2; exit 1; }
+node "$CODEMAP_GEN"                              # Generate codemaps
 npx --no-install madge --image graph.svg src/    # Dependency graph (--image needs Graphviz)
 ```
 
-Use the generator only from a checkout of the ECC repository: npm and manifest-based installs do not ship `scripts/codemaps/`, and `CLAUDE_PLUGIN_ROOT` is not set in the environment of Bash commands, so the path to the checkout has to be exported by hand. When there is no checkout, build the codemaps by hand following the Codemap Workflow below. Use `--no-install` so a tool missing from the project fails instead of being downloaded. `jsdoc2md` (JSDoc) does not parse TypeScript syntax without an extra plugin; for `.ts` sources use TypeDoc if the project already has it, or read the TSDoc comments directly.
+The generator is available in a Claude Code plugin install (the plugin's `source` in `.claude-plugin/marketplace.json` is the repository root, so `scripts/` is part of the plugin, and Claude Code substitutes the `CLAUDE_PLUGIN_ROOT` reference in this agent's body when it loads the agent) and in an ECC repository checkout pointed to by `ECC_REPO`. npm and manifest-based installs do not ship `scripts/codemaps/`. When neither is available, build the codemaps by hand following the Codemap Workflow below. Use `--no-install` so a tool missing from the project fails instead of being downloaded. `jsdoc2md` (JSDoc) does not parse TypeScript syntax without an extra plugin; for `.ts` sources use TypeDoc if the project already has it, or read the TSDoc comments directly.
 
 ## Codemap Workflow
 
