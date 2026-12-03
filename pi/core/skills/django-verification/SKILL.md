@@ -454,7 +454,7 @@ jobs:
           pytest --cov=apps --cov-report=xml --cov-report=term-missing
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}  # v4+ requires a token for most repositories
 ```
