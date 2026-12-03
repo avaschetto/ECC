@@ -369,14 +369,25 @@ New builds produce new chunk hashes. Users with active sessions request old file
 - Listen for `vite:preloadError` (or catch dynamic import errors in your router) and reload the page once, guarding against reload loops:
 
 ```typescript
+// vite.config.ts — a new id for every build
+define: {
+  __BUILD_ID__: JSON.stringify(Date.now().toString()),
+},
+
+// vite-env.d.ts
+declare const __BUILD_ID__: string
+
+// main.ts — key on the build, not on the error text: WebKit reports
+// "Importing a module script failed." whatever chunk is missing
 window.addEventListener('vite:preloadError', (event) => {
-  const key = String(event.payload?.message)  // the message names the missing chunk
-  if (sessionStorage.getItem('reloaded-for') === key) return  // already reloaded for this error: let it surface
-  sessionStorage.setItem('reloaded-for', key)
+  if (sessionStorage.getItem('reloaded-for-build') === __BUILD_ID__) return  // already reloaded from this build: let it surface
+  sessionStorage.setItem('reloaded-for-build', __BUILD_ID__)
   event.preventDefault()
   window.location.reload()
 })
 ```
+
+This reloads at most once per build, so a broken deploy cannot loop, and a tab running a later build can reload again. A tab left on the broken build does not reload by itself once a fix is deployed.
 
 #### Docker and Containers
 
