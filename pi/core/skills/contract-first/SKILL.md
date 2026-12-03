@@ -102,7 +102,7 @@ components:
   schemas:
     OrderSummary:
       type: object
-      required: [id, status, total]
+      required: [id, status, totalCents]
       properties:
         id:
           type: string
@@ -110,10 +110,10 @@ components:
         status:
           type: string
           enum: [pending, paid, cancelled]
-        total:
-          type: number
-          format: double
+        totalCents:
+          type: integer
           minimum: 0
+          description: Amount in the smallest currency unit; never a binary float.
         cancellationReason:
           type: [string, "null"]
 ```
@@ -139,7 +139,7 @@ type OrderSummary = components["schemas"]["OrderSummary"];
 export const paidOrderMock = {
   id: "9007199254740993123",
   status: "paid",
-  total: 49.9,
+  totalCents: 4990,
   cancellationReason: null,
 } satisfies OrderSummary;
 ```
@@ -162,7 +162,7 @@ export function toOrderSummary(row: OrderRow): OrderSummary {
     // already-rounded JavaScript number.
     id: String(row.id),
     status: row.status,
-    total: row.total,
+    totalCents: row.total_cents,
     cancellationReason: row.cancellation_reason,
   };
 }

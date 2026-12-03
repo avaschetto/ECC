@@ -154,7 +154,7 @@ Produce two outputs:
 - **Run dev server**: `npm run dev`
 - **Run tests**: `npm test`
 - **Run linter**: `npm run lint`
-- **Database migrations**: `npx prisma migrate dev`
+- **Database migrations (local dev database only)**: `npx --no-install prisma migrate dev` (may prompt to reset the database on drift; production uses `prisma migrate deploy`)
 - **Build for production**: `npm run build`
 
 ## Where to Look

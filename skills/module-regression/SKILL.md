@@ -44,7 +44,7 @@ Propagation rule: external behavior change → run 05 and 07; internal-only chan
 ```
 
 1. **Downstream consumers** — derive them from the repository's dependency graph, build tooling, or a reproducible import/call scan, and record the command or tool. Extraction differs by ecosystem; this skill does not pretend a universal scanner can parse every language. Mark edges `unverified` when they cannot be established mechanically. An affected unverified edge blocks an all-green verdict until a human confirms its scope or the related module is included in the run.
-2. **Regression acceptance command** — the ledger's core asset. Each module needs an executable command that proves it still works: tests, reconciliation scripts, or golden-sample diffs. Without it, the audit collapses into “the model looked and found no problem.”
+2. **Regression acceptance command** — the ledger's core asset. Each module needs an executable command that proves it still works: tests, reconciliation scripts, or golden-sample diffs. Without it, the audit collapses into “the model looked and found no problem.” Commands must run against local or dedicated test resources (temporary directories, test databases, fakes), never production data.
 3. **Propagation rule** — state which downstream modules must run after a change and when an exemption is justified.
 
 ## Connection to TESTS.md

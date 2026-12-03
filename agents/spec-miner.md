@@ -87,7 +87,7 @@ For every behavioral assertion you encounter — regardless of whether it looks 
 
 For each behavior you mine, also extract these metadata fields. If you cannot determine a field, leave it out — never guess:
 
-- **id**: stable identifier derived from the primary enforcement point. Format: `FileName.methodName`. This field MUST NOT change when the human-readable Requirement name changes — it anchors MODIFIED Requirements in future deltas. If `enforced` is known, `id` equals the most upstream enforcement point (where the behavior is first checked). If `enforced` is unknown, leave `id` empty.
+- **id**: stable identifier derived from the primary enforcement point. Format: `FileName.methodName`. This field MUST NOT change when the human-readable Requirement name changes, so agents can follow a behavior across renames. OpenSpec itself matches MODIFIED and REMOVED delta Requirements by their `### Requirement:` name; a name change needs a `## RENAMED Requirements` entry. If `enforced` is known, `id` equals the most upstream enforcement point (where the behavior is first checked). If `enforced` is unknown, leave `id` empty.
 - **entities**: which domain objects are involved? (e.g., `User, Order, Inventory`)
 - **enforced**: where in code is this checked? Format: `FileName.methodName()`
 - **test**: is there an existing test for this? Format: `TestClass.testMethodName()`
@@ -96,7 +96,7 @@ For each behavior you mine, also extract these metadata fields. If you cannot de
 
 ### Phase 3: Spec Generation
 
-Produce one spec file per module at `openspec/specs/<capability>/spec.md`. **The file contains only `### Requirement:` and `### Invariant:` blocks. No type chapters. No "API Contracts" section. No "Business Rules" section.**
+Produce one spec file per module at `openspec/specs/<capability>/spec.md`. **Apart from the `## Purpose` and `## Requirements` sections that OpenSpec requires, the file contains only `### Requirement:` and `### Invariant:` blocks. No type chapters. No "API Contracts" section. No "Business Rules" section.**
 
 Write the `description` in the frontmatter to include a summary of the module's scope, not a list of rule types.
 
@@ -109,7 +109,11 @@ Write the `description` in the frontmatter to include a summary of the module's 
 > Source: [key files analyzed]
 > Last verified: YYYY-MM-DD (commit abc1234)
 
----
+## Purpose
+
+[Two or three sentences on what this capability does and its scope.]
+
+## Requirements
 
 ### Requirement: [behavior name]
 <!-- id: FileName.methodName -->
@@ -170,11 +174,12 @@ Write the `description` in the frontmatter to include a summary of the module's 
 4. **`<!-- -->` comments are metadata**, not documentation. They MUST be machine-parseable: `<!-- key: value -->`. One key-value per line. The keys `deferred` and `uncertainty` are document-level metadata that carry their payload after the colon: `<!-- deferred: file1.md, file2.md -->`, `<!-- uncertainty: <reason> -->`.
 5. **`entities`** lists domain entity names as they appear in code (camelCase or PascalCase).
 6. **`enforced`** uses format `FileName.methodName()` — precise enough for code-explorer to jump to.
-7. **`id`** is the stable anchor for delta matching. It is derived from `enforced` (the most upstream enforcement point). When `enforced` is available, `id` MUST be set. It does NOT change when the human-readable Requirement name changes. If `enforced` is unknown, `id` is omitted.
+7. **`id`** is the stable anchor that lets agents follow a behavior across renames (OpenSpec's own delta matching uses the `### Requirement:` name). It is derived from `enforced` (the most upstream enforcement point). When `enforced` is available, `id` MUST be set. It does NOT change when the human-readable Requirement name changes. If `enforced` is unknown, `id` is omitted.
 8. **`depends_on` / `triggers`** reference other Requirement names within the SAME spec file only. Do not record cross-module or async event-driven dependencies — those are not statically traceable and belong in cross-capability spec references, not here.
 9. **Every Requirement MUST have at least one Scenario.**
-10. **Invariants do not have Scenarios** — they are not triggered, they are always true. They MAY have a `verified_by` test reference.
+10. **Invariants do not have Scenarios** — they are not triggered, they are always true. They MAY have a `verified_by` test reference. OpenSpec parses every `###` block under `## Requirements` as a requirement, so `openspec validate` warns about a scenario-less Invariant and `openspec validate --strict` fails on it. If the project validates with `--strict`, give each Invariant one Scenario (WHEN any operation on the entity completes, THEN the condition holds).
 11. **`Last verified`** blockquote records the timestamp and commit hash of the most recent code-vs-spec check. On first mining, use the current commit.
+12. **`## Purpose` and `## Requirements` are mandatory.** The OpenSpec parser rejects a spec without them (`Spec must have a Purpose section`, `Spec must have a Requirements section`), and `openspec validate` warns when the Purpose is shorter than 50 characters. All `###` blocks go under `## Requirements`.
 
 ### When to use Requirement vs Invariant
 
@@ -194,14 +199,14 @@ Write the `description` in the frontmatter to include a summary of the module's 
 4. **One capability, one spec file.** A capability is a cohesive set of behaviors. If the file exceeds 500 lines, the capability is probably too broad — split it.
 5. **Metadata is mandatory when known.** Every Requirement should have `entities` and `enforced` at minimum. These are what make the spec searchable by AI. A Requirement without `enforced` is a promise with no accountability.
 6. **Flag, don't fix.** You're a miner, not a refactorer. Code inconsistencies go in `<!-- uncertainty: -->` comments, not in a PR to fix them.
-7. **Delta-ready.** Every spec is a baseline for future OpenSpec deltas. Someone will write `## ADDED Requirements` / `## MODIFIED Requirements` / `## REMOVED Requirements` above your Requirements. Keep the structure flat so delta operations are easy.
+7. **Delta-ready.** Every spec is a baseline for future OpenSpec deltas. Changes carry `## ADDED Requirements` / `## MODIFIED Requirements` / `## REMOVED Requirements` delta specs under `openspec/changes/<change>/specs/`, and archiving merges them into your file by Requirement name. Keep the structure flat so delta operations are easy.
 8. **Record the commit.** Every `Last verified` line MUST include the current git commit hash. This is the anchor that makes freshness checks possible.
 
 ## Integration with Other Agents
 
 - **This agent is fully self-sufficient.** It does not require `codebase-onboarding` or any other agent to run first.
 - **After you run**: `code-explorer` will use your specs as the primary information source — checking `Last verified` freshness before trusting
-- **Future changes**: `planner` will add `## ADDED Requirements` blocks; `tdd-guide` will read `#### Scenario:` blocks to generate test skeletons; `code-reviewer` will grep `<!-- enforced: -->` to verify implementation still matches spec; MODIFIED Requirements will match by `<!-- id: -->`, not by name
+- **Future changes**: `planner` will add `## ADDED Requirements` blocks; `tdd-guide` will read `#### Scenario:` blocks to generate test skeletons; `code-reviewer` will grep `<!-- enforced: -->` to verify implementation still matches spec; OpenSpec matches MODIFIED Requirements by `### Requirement:` name; agents can use `<!-- id: -->` to follow a behavior across renames
 
 ## Anti-Patterns
 
@@ -213,5 +218,6 @@ Write the `description` in the frontmatter to include a summary of the module's 
 - FAIL: Guessing at behavior because the code is hard to read — use `<!-- uncertainty: -->`
 - FAIL: Creating Requirements without `entities` or `enforced` metadata — unsearchable spec is dead spec
 - FAIL: Using `###` for anything other than `Requirement:` or `Invariant:` — breaks OpenSpec delta compatibility
+- FAIL: Omitting `## Purpose` or `## Requirements` — the OpenSpec parser rejects the spec
 - FAIL: Reading every file in a large module instead of using sample-and-expand — wastes tokens and hits context limits
 - FAIL: Recording `depends_on` / `triggers` for cross-module or async event-driven relationships — those are not statically traceable

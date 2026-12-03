@@ -29,10 +29,14 @@ You are a documentation specialist focused on keeping codemaps and documentation
 ## Analysis Commands
 
 ```bash
-npx tsx scripts/codemaps/generate.ts    # Generate codemaps
-npx madge --image graph.svg src/        # Dependency graph
-npx jsdoc2md src/**/*.ts                # Extract JSDoc
+# The codemap generator ships with ECC, not with the project: run it from the
+# project root by absolute path (Node 22.18+ runs .ts files directly)
+ECC_ROOT="${CLAUDE_PLUGIN_ROOT:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}"
+node "$ECC_ROOT/scripts/codemaps/generate.ts"    # Generate codemaps
+npx --no-install madge --image graph.svg src/    # Dependency graph (--image needs Graphviz)
 ```
+
+Use `--no-install` so a tool missing from the project fails instead of being downloaded. `jsdoc2md` (JSDoc) does not parse TypeScript syntax without an extra plugin; for `.ts` sources use TypeDoc if the project already has it, or read the TSDoc comments directly.
 
 ## Codemap Workflow
 

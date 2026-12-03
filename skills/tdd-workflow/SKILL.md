@@ -59,7 +59,7 @@ ALWAYS write tests first, then implement code to make tests pass.
 
 #### Integration Tests
 - API endpoints
-- Database operations
+- Database operations (against a disposable test database, never a shared, staging, or production one)
 - Service interactions
 - External API calls
 
@@ -327,7 +327,7 @@ bun test --coverage   # coverage report
 ```
 
 - Mock modules with `mock.module(...)` / `mock(...)` from `bun:test` instead of `jest.mock(...)`.
-- Configure coverage thresholds in `bunfig.toml` under `[test]` (e.g. `coverageThreshold`) rather than the Jest `coverageThresholds` config block.
+- Configure coverage thresholds in `bunfig.toml` under `[test]` (e.g. `coverageThreshold`) rather than the Jest `coverageThreshold` config block.
 
 ### API Integration Test Pattern
 ```typescript
@@ -375,10 +375,7 @@ test('user can search and filter markets', async ({ page }) => {
   // Search for markets
   await page.fill('input[placeholder="Search markets"]', 'election')
 
-  // Wait for debounce and results
-  await page.waitForTimeout(600)
-
-  // Verify search results displayed
+  // Verify search results displayed (web-first assertions retry until the debounce settles; no fixed sleep)
   const results = page.locator('[data-testid="market-card"]')
   await expect(results).toHaveCount(5, { timeout: 5000 })
 
@@ -393,6 +390,7 @@ test('user can search and filter markets', async ({ page }) => {
   await expect(results).toHaveCount(3)
 })
 
+// Creates records: run against a local or dedicated test environment, never production
 test('user can create a new market', async ({ page }) => {
   // Login first
   await page.goto('/creator-dashboard')
@@ -400,7 +398,9 @@ test('user can create a new market', async ({ page }) => {
   // Fill market creation form
   await page.fill('input[name="name"]', 'Test Market')
   await page.fill('textarea[name="description"]', 'Test description')
-  await page.fill('input[name="endDate"]', '2025-12-31')
+  // Compute a future date; a hardcoded one makes the test fail once it has passed
+  const endDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  await page.fill('input[name="endDate"]', endDate)
 
   // Submit form
   await page.click('button[type="submit"]')
@@ -484,7 +484,7 @@ jest.mock('@/lib/openai', () => ({
 ```json
 {
   "jest": {
-    "coverageThresholds": {
+    "coverageThreshold": {
       "global": {
         "branches": 80,
         "functions": 80,
@@ -564,7 +564,9 @@ test('updates user', () => {
 - name: Run Tests
   run: <coverage>
 - name: Upload Coverage
-  uses: codecov/codecov-action@v3
+  uses: codecov/codecov-action@v7
+  with:
+    token: ${{ secrets.CODECOV_TOKEN }}
 ```
 
 ## Best Practices

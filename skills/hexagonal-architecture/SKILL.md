@@ -159,6 +159,10 @@ export class CreateOrderUseCase {
       amountCents: order.amountCents,
     });
 
+    // If save() below fails, the payment stays authorized with no order row.
+    // Production code needs an idempotency key on authorize() and a compensation
+    // (void the authorization) or an outbox; the example omits them for brevity.
+
     // markAuthorized returns a new Order instance; it does not mutate in place.
     const authorizedOrder = order.markAuthorized(auth.authorizationId);
     await this.orderRepository.save(authorizedOrder);

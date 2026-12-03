@@ -148,6 +148,7 @@ Delivery closeout also confirms active Specs/Issues have explicit success criter
 
 - Prefer one discoverable standard test command; isolate slow, networked, and expensive E2E tests in clearly named groups.
 - State which E2E components are real and which external systems are faked, including why.
+- Never point tests at production data or live payment, email, or messaging services; integration and E2E groups run against local or dedicated test resources with test accounts.
 - Use the actual incident input, path, and boundary in defect regression tests.
 - Assert relationships and invariants rather than fragile snapshots, fixed enum counts, or version literals.
 - Reuse existing fixtures and fakes for common boundaries.

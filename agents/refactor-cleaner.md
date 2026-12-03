@@ -28,11 +28,13 @@ You are an expert refactoring specialist focused on code cleanup and consolidati
 ## Detection Commands
 
 ```bash
-npx knip                                    # Unused files, exports, dependencies
-npx depcheck                                # Unused npm dependencies
-npx ts-prune                                # Unused TypeScript exports
-npx eslint . --report-unused-disable-directives  # Unused eslint directives
+npx --no-install knip                       # Unused files, exports, dependencies
+npx --no-install depcheck                   # Unused npm dependencies
+npx --no-install ts-prune                   # Unused TypeScript exports
+npx --no-install eslint . --report-unused-disable-directives  # Unused eslint directives
 ```
+
+`--no-install` makes a missing tool fail instead of being downloaded and executed from the registry. If a tool is not installed in the project, report that and fall back to grep-based reference checks.
 
 ## Workflow
 
