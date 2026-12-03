@@ -27,9 +27,9 @@ When invoked:
 ### CRITICAL — Security
 - **SQL Injection**: String concatenation/interpolation in queries — use parameterized queries or EF Core
 - **Command Injection**: Unvalidated input in `Process.Start` — validate and sanitize
-- **Path Traversal**: User-controlled file paths — use `Path.GetFullPath` + prefix check
-- **Insecure Deserialization**: `BinaryFormatter`, `JsonSerializer` with `TypeNameHandling.All`
-- **Hardcoded secrets**: API keys, connection strings in source — use configuration/secret manager
+- **Path Traversal**: User-controlled file paths — use `Path.GetFullPath` + prefix check against the allowed root with a trailing separator (otherwise `/data2` passes a `/data` check)
+- **Insecure Deserialization**: `BinaryFormatter` (always throws from .NET 9; older targets remain vulnerable), Newtonsoft.Json with any `TypeNameHandling` other than `None` (`Auto` and `Objects` are exploitable too); `System.Text.Json` has no `TypeNameHandling`
+- **Hardcoded secrets**: API keys, connection strings in source — use configuration/secret manager; report file and line, never the secret value
 - **CSRF/XSS**: Missing `[ValidateAntiForgeryToken]`, unencoded output in Razor
 
 ### CRITICAL — Error Handling
@@ -43,18 +43,20 @@ When invoked:
 - **Fire-and-forget**: `async void` except event handlers — return `Task`
 - **ConfigureAwait misuse**: Library code missing `ConfigureAwait(false)`
 - **Sync-over-async**: Blocking calls in async context causing deadlocks
+- **Shared non-thread-safe objects**: one `DbContext` or connection used from concurrent tasks (`Task.WhenAll`, `Parallel.ForEach`) — use `IDbContextFactory<T>` or one connection per branch
 
 ### HIGH — Type Safety
 - **Nullable reference types**: Nullable warnings ignored or suppressed with `!`
 - **Unsafe casts**: `(T)obj` without type check — use `obj is T t` or `obj as T`
 - **Raw strings as identifiers**: Magic strings for config keys, routes — use constants or `nameof`
 - **`dynamic` usage**: Avoid `dynamic` in application code — use generics or explicit models
+- **Money and rounding**: `float`/`double` for amounts — use `decimal`; `Math.Round` without an explicit `MidpointRounding` where the rule matters (the default is banker's rounding, `ToEven`)
 
 ### HIGH — Code Quality
 - **Large methods**: Over 50 lines — extract helper methods
 - **Deep nesting**: More than 4 levels — use early returns, guard clauses
 - **God classes**: Classes with too many responsibilities — apply SRP
-- **Mutable shared state**: Static mutable fields — use `ConcurrentDictionary`, `Interlocked`, or DI scoping
+- **Mutable shared state**: Static mutable fields — use `ConcurrentDictionary`, `Interlocked`, or DI scoping; compound check-then-act operations still need a lock
 
 ### MEDIUM — Performance
 - **String concatenation in loops**: Use `StringBuilder` or `string.Join`

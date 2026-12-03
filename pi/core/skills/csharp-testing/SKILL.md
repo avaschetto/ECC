@@ -27,6 +27,11 @@ Comprehensive testing patterns for .NET applications using xUnit, FluentAssertio
 | **WebApplicationFactory** | ASP.NET Core integration tests |
 | **Bogus** | Realistic test data generation |
 
+> **Licence note:** FluentAssertions 8 and later is distributed under a commercial licence
+> (Xceed) that requires a paid licence for commercial use; version 7.x remains Apache-2.0.
+> Check the licence before adding it to a commercial project, or use an open alternative
+> (xUnit's built-in `Assert`, Shouldly, AwesomeAssertions).
+
 ## Unit Test Structure
 
 ### Arrange-Act-Assert
@@ -152,23 +157,35 @@ public async Task PlaceOrderAsync_PersistsOrder()
 
 ### WebApplicationFactory Setup
 
+Integration tests must **never** touch the real database. Point the application at a
+throw-away database through configuration instead of swapping the EF Core provider:
+
 ```csharp
-public sealed class OrderApiTests : IClassFixture<WebApplicationFactory<Program>>
+public sealed class OrderApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+{
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder()
+        .WithImage("postgres:16-alpine")
+        .Build();
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        // Use the configuration key the application really reads.
+        builder.UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
+    }
+
+    public Task InitializeAsync() => _postgres.StartAsync();
+
+    Task IAsyncLifetime.DisposeAsync() => _postgres.DisposeAsync().AsTask();
+}
+
+public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
 {
     private readonly HttpClient _client;
 
-    public OrderApiTests(WebApplicationFactory<Program> factory)
+    public OrderApiTests(OrderApiFactory factory)
     {
-        _client = factory.WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureServices(services =>
-            {
-                // Replace real DB with in-memory for tests
-                services.RemoveAll<DbContextOptions<AppDbContext>>();
-                services.AddDbContext<AppDbContext>(options =>
-                    options.UseInMemoryDatabase("TestDb"));
-            });
-        }).CreateClient();
+        _client = factory.CreateClient();
     }
 
     [Fact]
@@ -196,7 +213,24 @@ public sealed class OrderApiTests : IClassFixture<WebApplicationFactory<Program>
 }
 ```
 
+Notes:
+- Check that the connection-string key the test sets is really the one the application
+  reads: a wrong key silently runs the tests against the default (possibly real) database.
+- The schema must exist before the first request: apply migrations in `InitializeAsync`
+  (as in the Testcontainers example below) or at startup in the `Testing` environment.
+- Avoid `UseInMemoryDatabase` for integration tests: the EF Core in-memory provider is not
+  a relational database (no transactions, no constraints, no raw SQL) and Microsoft
+  discourages it for testing. Prefer the real engine (Testcontainers) or SQLite.
+- Replacing the provider in `ConfigureServices` is fragile: from EF Core 9, removing
+  `DbContextOptions<AppDbContext>` alone leaves the original provider configuration
+  (`IDbContextOptionsConfiguration<AppDbContext>`) registered, and the context fails because
+  two database providers are registered. Overriding the connection string avoids this.
+- Tests in the same class share the fixture and therefore the database: make them
+  independent of order (unique ids per test) or reset the data between tests.
+
 ### Testing with Testcontainers
+
+xUnit v2 signatures shown; in xUnit v3 the `IAsyncLifetime` methods return `ValueTask`.
 
 ```csharp
 public sealed class PostgresOrderRepositoryTests : IAsyncLifetime
@@ -296,11 +330,12 @@ var order = new OrderBuilder()
 |---|---|
 | Testing implementation details | Test behavior and outcomes |
 | Shared mutable test state | Fresh instance per test (xUnit does this via constructors) |
-| `Thread.Sleep` in async tests | Use `Task.Delay` with timeout, or polling helpers |
+| `Thread.Sleep` / fixed `Task.Delay` waits | Await the actual signal (task, event, `TaskCompletionSource`) with a timeout, or poll a condition with a deadline; inject `TimeProvider` to control time |
 | Asserting on `ToString()` output | Assert on typed properties |
 | One giant assertion per test | One logical assertion per test |
 | Test names describing implementation | Name by behavior: `Method_ExpectedResult_WhenCondition` |
 | Ignoring `CancellationToken` | Always pass and verify cancellation |
+| Tests that write to the real database, mail server or payment provider | Isolated throw-away database, fakes for external services |
 
 ## Running Tests
 

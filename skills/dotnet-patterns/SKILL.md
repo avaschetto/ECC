@@ -127,6 +127,13 @@ public async Task<DashboardData> LoadDashboardAsync(CancellationToken cancellati
 }
 ```
 
+Only run operations concurrently when they are really independent. An EF Core
+`DbContext` (and most ADO.NET connections) is **not thread-safe**: services sharing
+the same scoped `DbContext` inside `Task.WhenAll` throw `InvalidOperationException`
+("A second operation was started on this context instance...") or corrupt state.
+Give each concurrent branch its own context (`IDbContextFactory<T>`) or connection,
+or run them sequentially.
+
 ## Options Pattern
 
 Bind configuration sections to strongly-typed objects.
@@ -136,15 +143,19 @@ public sealed class SmtpOptions
 {
     public const string SectionName = "Smtp";
 
-    public required string Host { get; init; }
-    public required int Port { get; init; }
-    public required string Username { get; init; }
+    [Required] public string Host { get; init; } = "";
+    [Range(1, 65535)] public int Port { get; init; }
+    [Required] public string Username { get; init; } = "";
     public bool UseSsl { get; init; } = true;
 }
 
-// Registration
-builder.Services.Configure<SmtpOptions>(
-    builder.Configuration.GetSection(SmtpOptions.SectionName));
+// Registration: validate at startup instead of failing on first use.
+// `required` on the properties would be a compile-time check only: the configuration
+// binder does not enforce it, so a missing key silently leaves the default.
+builder.Services.AddOptions<SmtpOptions>()
+    .Bind(builder.Configuration.GetSection(SmtpOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 
 // Usage via injection
 public class EmailService(IOptions<SmtpOptions> options)
@@ -172,13 +183,15 @@ public sealed record Result<T>
 }
 
 // Usage
-public async Task<Result<Order>> PlaceOrderAsync(CreateOrderRequest request)
+public async Task<Result<Order>> PlaceOrderAsync(
+    CreateOrderRequest request,
+    CancellationToken cancellationToken)
 {
     if (request.Items.Count == 0)
         return Result<Order>.Failure("Order must contain at least one item");
 
     var order = Order.Create(request);
-    await _repository.AddAsync(order, CancellationToken.None);
+    await _repository.AddAsync(order, cancellationToken);
     return Result<Order>.Success(order);
 }
 ```
@@ -255,6 +268,10 @@ public sealed class RequestTimingMiddleware
 }
 ```
 
+When `_next` throws, the exception handler has not run yet at this point, so the
+logged status may still read 200: log the exception case separately or place this
+middleware outside `UseExceptionHandler`.
+
 ## Minimal API Patterns
 
 ```csharp
@@ -297,16 +314,31 @@ public async Task<ProcessResult> ProcessPaymentAsync(
     ArgumentNullException.ThrowIfNull(request);
 
     if (request.Amount <= 0)
-        throw new ArgumentOutOfRangeException(nameof(request.Amount), "Amount must be positive");
+        throw new ArgumentOutOfRangeException(nameof(request), "Amount must be positive");
 
     if (string.IsNullOrWhiteSpace(request.Currency))
-        throw new ArgumentException("Currency is required", nameof(request.Currency));
+        throw new ArgumentException("Currency is required", nameof(request));
 
     // Happy path continues here without nesting
     var gateway = _gatewayFactory.Create(request.Currency);
     return await gateway.ChargeAsync(request, cancellationToken);
 }
 ```
+
+`paramName` must name a parameter of the method (CA2208): `nameof(request.Amount)`
+evaluates to `"Amount"`, which is not one.
+
+## Money and Rounding
+
+- Use `decimal` for amounts, never `double`/`float`.
+- `Math.Round(x, 2)` uses **banker's rounding** (`MidpointRounding.ToEven`) by default:
+  2.345m becomes 2.34m. Invoices and price lists usually expect half away from zero,
+  so pass the mode explicitly: `Math.Round(x, 2, MidpointRounding.AwayFromZero)`.
+- Decide and document *where* you round (per line, per tax rate, on the total): the
+  results differ by cents. The rule required on tax documents is set by local tax law
+  and e-invoicing specifications; have it confirmed by an accountant, do not infer it.
+- Format with an explicit culture for display and `CultureInfo.InvariantCulture` for
+  files and protocols; never rely on the server's current culture.
 
 ## Anti-Patterns to Avoid
 
@@ -318,5 +350,6 @@ public async Task<ProcessResult> ProcessPaymentAsync(
 | `new Service()` in constructors | Use constructor injection |
 | `public` fields | Use properties with appropriate accessors |
 | `dynamic` in business logic | Use generics or explicit types |
-| Mutable `static` state | Use DI scoping or `ConcurrentDictionary` |
+| Mutable `static` state | Use DI lifetimes; if state must be shared, use thread-safe types (`ConcurrentDictionary`, `Interlocked`) and remember that compound read-then-write operations still need a lock |
+| `float`/`double` for money | `decimal`, explicit rounding mode |
 | `string.Format` in loops | Use `StringBuilder` or interpolated string handlers |
