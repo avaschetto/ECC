@@ -238,29 +238,26 @@ For WebSocket proxying, add `ws: true` to the route config.
 
 #### Manual Chunks
 
+Vite 8 removed the object form of `output.manualChunks` and deprecated the function form in favor of Rolldown's `codeSplitting` (see the Vite migration guide). Groups with a higher `priority` are matched first:
+
 ```typescript
 // vite.config.ts — build.rolldownOptions
 build: {
   rolldownOptions: {
     output: {
-      // Object form: group specific packages
-      manualChunks: {
-        'react-vendor': ['react', 'react-dom'],
-        'ui-vendor': ['@radix-ui/react-dialog', '@radix-ui/react-popover'],
+      codeSplitting: {
+        groups: [
+          // Match exact package directories: /node_modules\/react/ would also catch react-router, react-icons, ...
+          { name: 'react-vendor', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 20 },
+          { name: 'vendor', test: /[\\/]node_modules[\\/]/, priority: 10 },
+        ],
       },
     },
   },
 }
 ```
 
-```typescript
-// Function form: split by heuristic. Match exact package directories:
-// includes('node_modules/react') would also catch react-router, react-icons, ...
-manualChunks(id) {
-  if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react-vendor'
-  if (id.includes('node_modules')) return 'vendor'
-}
-```
+On Vite 7 and earlier, use `build.rollupOptions.output.manualChunks` instead.
 
 ### Performance
 
@@ -373,8 +370,9 @@ New builds produce new chunk hashes. Users with active sessions request old file
 
 ```typescript
 window.addEventListener('vite:preloadError', (event) => {
-  if (sessionStorage.getItem('reloaded-after-deploy')) return  // already retried: let the error surface
-  sessionStorage.setItem('reloaded-after-deploy', '1')
+  const last = Number(sessionStorage.getItem('reloaded-after-deploy') || 0)
+  if (Date.now() - last < 10_000) return  // reloaded seconds ago: let the error surface
+  sessionStorage.setItem('reloaded-after-deploy', String(Date.now()))
   event.preventDefault()
   window.location.reload()
 })
@@ -396,7 +394,7 @@ server: {
 
 #### Monorepo File Access
 
-Vite restricts file serving (`server.fs.allow`) and by default already allows the **workspace root** it detects (pnpm/yarn/npm workspaces, Lerna, Rush), so packages of the same workspace usually work without changes. Only when detection fails, allow the specific directory and keep the default, because setting `allow` replaces it:
+Vite restricts file serving (`server.fs.allow`) and by default already allows the **workspace root** it detects (pnpm/yarn/npm workspaces, Lerna), so packages of the same workspace usually work without changes. Only when detection fails, allow the specific directory and keep the default, because setting `allow` replaces it:
 
 ```typescript
 // vite.config.ts — monorepo file access (only if workspace detection fails)
@@ -461,7 +459,7 @@ import.meta.hot.data.count = 0                 // CORRECT
 | `server.host: true` | Inside a container, with the port published on loopback only |
 | `server.warmup.clientFiles` | Pre-transform hot-path routes |
 | `build.lib` + `external` | Publishing npm packages |
-| `manualChunks` (object) | Vendor bundle splitting |
+| `rolldownOptions.output.codeSplitting` | Vendor bundle splitting |
 | `vite:preloadError` | Recover from stale chunks after a deploy |
 | `vite --profile` | Debug slow dev server |
 | `vite build && vite preview` | Smoke-test prod bundle locally (NOT a prod server) |

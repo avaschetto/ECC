@@ -56,7 +56,8 @@ export class ItemsPage {
   async search(query: string) {
     // Register the wait BEFORE the action that triggers the request,
     // otherwise a fast response is missed and the test hangs until timeout.
-    const response = this.page.waitForResponse(resp => resp.url().includes('/api/search'))
+    const response = this.page.waitForResponse(resp =>
+      resp.url().includes('/api/search') && resp.url().includes('q=' + encodeURIComponent(query)))
     await this.searchInput.fill(query)
     await response
   }
@@ -108,7 +109,7 @@ test.describe('Item Search', () => {
 import { defineConfig, devices } from '@playwright/test'
 
 const baseURL = process.env.BASE_URL || 'http://localhost:3000'
-const isLocal = new URL(baseURL).hostname === 'localhost'
+const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(baseURL).hostname)
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -197,8 +198,8 @@ await response
 
 **Animation timing:**
 ```typescript
-// Bad: click during animation
-await page.click('[data-testid="menu-item"]')
+// Bad: force skips the actionability checks, so the click can land mid-animation
+await page.locator('[data-testid="menu-item"]').click({ force: true })
 
 // Good: locator actions wait for the element to be visible and stable (not animating)
 await page.locator('[data-testid="menu-item"]').click()

@@ -122,7 +122,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 
 ```bash
 # Required
-npx --no-install eslint .                             # ensure eslint-plugin-react-hooks is configured (flat config selects files; --ext was removed in ESLint 9)
+npx --no-install eslint .                             # ensure eslint-plugin-react-hooks is configured (flat config selects files via its `files` patterns)
 npm run typecheck --if-present                        # respect project's canonical command
 npx --no-install tsc --noEmit -p <tsconfig>           # fallback if no script
 

@@ -97,7 +97,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 ### HIGH — Vue Router
 
 - **Route guards (beforeEnter, beforeEach) returning `false` without navigation alternative**: User is stuck — must redirect or show a reason.
-- **Missing `scrollBehavior` where the UX needs it**: Without it, Vue Router does not manage scroll at all: no scroll-to-top on navigation and no position restore on back/forward.
+- **Missing `scrollBehavior` where the UX needs it**: Without it, Vue Router does not manage scroll: there is no scroll-to-top on navigation, and back/forward relies on the browser's native scroll restoration, which is unreliable when content loads asynchronously.
 - **`useRoute().params` destructured at setup top-level**: Params change on route navigation within the same component — destructuring captures one snapshot, and so does `toRefs(route.params)` (the `params` object is replaced on navigation). Use `computed(() => route.params.id)` or `watch(() => route.params.id, ...)`.
 - **Lazy-loaded routes missing error/loading components**: Chunky bundle split without fallback — show fallback UI.
 
@@ -111,7 +111,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 ### HIGH — SSR (Nuxt-specific)
 
 - **Browser-only API used without an `import.meta.client` guard (`process.client` is deprecated in Nuxt 3) or `onMounted`**: `window`, `document`, `localStorage` crash during server rendering.
-- **`useAsyncData` / `useFetch` keys**: Nuxt auto-generates a key from the file and line for direct calls, so a missing key is fine there. Calls wrapped in a shared composable, or a static key while the request depends on a parameter, collide and serve another caller's data — use an explicit key that includes the parameters.
+- **`useAsyncData` / `useFetch` keys**: Nuxt auto-generates a key from the file and line for direct calls, so a missing key is fine there. With `useAsyncData`, calls wrapped in a shared composable, or a static key while the request depends on a parameter, collide and serve another caller's data — use an explicit key that includes the parameters. (`useFetch` derives its key from the URL and options, so this applies to it only when a static `key` is passed.)
 - **`<ClientOnly>` wrapping content needed for SEO**: Server-rendered empty wrapper — search engines see nothing.
 - **Environment variable leaked via `useRuntimeConfig().public`**: Treat all `.public` runtime config as exposed to the client.
 - **Missing `definePageMeta` for page-level middleware, layout, or auth**: Nuxt features silently skipped if not declared.
@@ -144,7 +144,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 
 ```bash
 # Required
-npx --no-install eslint .                          # ensure eslint-plugin-vue is configured (flat config selects files; --ext was removed in ESLint 9)
+npx --no-install eslint .                          # ensure eslint-plugin-vue is configured (flat config selects files via its `files` patterns)
 npx --no-install vue-tsc --noEmit                  # Vue-specific type checking
 npm run typecheck --if-present                     # respect project's canonical command
 

@@ -286,17 +286,22 @@ useEffect(() => {
   return () => window.removeEventListener("scroll", handler);
 }, []);
 
-// CORRECT — subscribe through useSyncExternalStore and share the value
+// CORRECT — one window listener shared by every subscriber
+const callbacks = new Set<() => void>();
+const onScroll = () => callbacks.forEach((cb) => cb());
+
 function subscribe(cb: () => void) {
-  window.addEventListener("scroll", cb, { passive: true });
-  return () => window.removeEventListener("scroll", cb);
+  if (callbacks.size === 0) window.addEventListener("scroll", onScroll, { passive: true });
+  callbacks.add(cb);
+  return () => {
+    callbacks.delete(cb);
+    if (callbacks.size === 0) window.removeEventListener("scroll", onScroll);
+  };
 }
 export function useScrollY() {
   return useSyncExternalStore(subscribe, () => window.scrollY, () => 0); // last arg: server snapshot
 }
 ```
-
-React attaches one listener per subscribing component here; for many subscribers, keep a module-level set of callbacks behind a single `window` listener.
 
 ### Passive listeners for scroll
 

@@ -123,7 +123,7 @@ export const handlers = [
     HttpResponse.json({ id: params.id, name: "Alice" }),
   ),
   http.post("/api/users", async ({ request }) => {
-    // request.json() is typed as DefaultBodyType (includes string/number/null); narrow before spreading
+    // request.json() is typed as DefaultBodyType (includes string/number/null); cast before spreading
     const body = (await request.json()) as Record<string, unknown>;
     return HttpResponse.json({ id: "new-id", ...body }, { status: 201 });
   }),
