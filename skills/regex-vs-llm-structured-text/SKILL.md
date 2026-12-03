@@ -82,7 +82,7 @@ ITEM = re.compile(
     r"(?:Answer:\s*(?P<answer>[A-D]))?",
     re.DOTALL,
 )
-CHOICE = re.compile(r"^[A-D]\.\s*(.+)$", re.MULTILINE)
+CHOICE = re.compile(r"^[A-D]\.[^\S\n]*(.*)$", re.MULTILINE)  # empty choice stays ""
 
 def segment(content: str) -> list[str]:
     """Split the document into one segment per candidate item."""
@@ -103,6 +103,8 @@ def parse_segment(seg: str) -> ParsedItem | None:
 
 The `Answer:` group is optional on purpose, so a missing answer produces an
 item the confidence scorer flags (`missing_answer`) instead of a non-match.
+Known limit: a line of question text that starts with a number and a period
+(`1990. ...`) opens a new segment.
 
 ### 2. Confidence Scoring
 
@@ -155,6 +157,7 @@ and validate the response before accepting it.
 
 ```python
 import json
+import re
 
 def validate_with_llm(segment_text: str, client) -> ParsedItem | None:
     """Use LLM to extract one flagged or unmatched segment."""
@@ -174,18 +177,27 @@ def validate_with_llm(segment_text: str, client) -> ParsedItem | None:
     )
     try:
         data = json.loads(response.content[0].text)
+        choices = data["choices"]
+        if not isinstance(choices, list) or not all(isinstance(c, str) for c in choices):
+            return None
         item = ParsedItem(
             id=str(data["id"]),
             text=str(data["text"]).strip(),
-            choices=tuple(str(c).strip() for c in data["choices"]),
+            choices=tuple(c.strip() for c in choices),
             answer=data.get("answer"),
             confidence=0.8,
         )
     except (json.JSONDecodeError, KeyError, TypeError, IndexError, AttributeError):
         return None
-    # Do not accept malformed output or output not grounded in the segment
-    # (compared with whitespace normalized, since the model may reflow lines).
+    # Do not accept malformed output or output not grounded in the segment:
+    # same item number, an answer the segment states, and the opening words of
+    # the text (compared with whitespace normalized; the model may reflow lines).
     if item.answer not in ("A", "B", "C", "D", None) or not item.text:
+        return None
+    number = re.match(r"\s*(\d+)\.", segment_text)
+    if number is None or item.id != number.group(1):
+        return None
+    if item.answer is not None and not re.search(rf"Answer:\s*{item.answer}\b", segment_text):
         return None
     if " ".join(item.text.split())[:20] not in " ".join(segment_text.split()):
         return None
@@ -217,9 +229,10 @@ def process_document(
             items.append(item)
             continue
 
-        # Step 3: LLM validation (only for flagged or unmatched segments)
+        # Step 3: LLM validation (only for flagged or unmatched segments);
+        # the corrected item must pass the same confidence check
         fixed = validate_with_llm(seg, llm_client) if llm_client is not None else None
-        if fixed is not None:
+        if fixed is not None and score_confidence(fixed).score >= confidence_threshold:
             items.append(fixed)
         else:
             needs_review.append(seg)  # surfaced, never silently dropped

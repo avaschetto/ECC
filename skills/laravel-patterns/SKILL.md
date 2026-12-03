@@ -114,8 +114,9 @@ Route::middleware('auth:sanctum')->group(function () {
 Scoped bindings make Laravel check that the child belongs to the parent
 (`{project}` must be one of `{account}`'s projects). They do **not** check that
 the current user may access `{account}`: tenant isolation still needs a policy or
-gate on the parent (`$this->authorize('view', $account)`), otherwise any
-authenticated user can walk other accounts' URLs.
+gate on the parent (`Gate::authorize('view', $account)`; `$this->authorize()`
+needs the `AuthorizesRequests` trait, which the Laravel 11+ base controller no
+longer includes), otherwise any authenticated user can walk other accounts' URLs.
 
 ```php
 Route::scopeBindings()->group(function () {

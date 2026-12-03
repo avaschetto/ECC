@@ -416,5 +416,5 @@ Before merging any code that touches error handling:
 - [ ] Full error context is logged server-side
 - [ ] Custom error classes extend a base `AppError` with a `code` field
 - [ ] Async functions surface errors to callers — no fire-and-forget without fallback
-- [ ] Retry logic only retries retriable errors (not 4xx client errors)
+- [ ] Retry logic only retries retriable errors (not 4xx client errors other than 429)
 - [ ] React components are wrapped in `ErrorBoundary` for rendering errors
