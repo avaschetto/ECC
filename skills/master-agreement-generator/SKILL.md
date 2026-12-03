@@ -211,10 +211,13 @@ have a lawyer review at least these points (pointers to check, not conclusions):
 - **Non-circumvention and exclusivity** covenants may be assessed against the limits
   on non-compete agreements (Civil Code art. 2596: written form, defined area or
   activity, maximum duration) and against competition law.
-- **Signatures and written form:** under eIDAS (Regulation (EU) No 910/2014) and
-  the Italian Digital Administration Code (CAD), only a qualified electronic
-  signature is equivalent to a handwritten one; advanced and simple electronic
-  signatures carry different evidential weight. See `esign-field-placement`.
+- **Signatures and written form:** under eIDAS (Regulation (EU) No 910/2014,
+  art. 25) only a qualified electronic signature has the legal effect of a
+  handwritten one in every Member State. Under the Italian Digital Administration
+  Code (CAD, art. 20(1-bis)) an advanced electronic signature also satisfies
+  written form, except for the acts listed in Civil Code art. 1350 nos. 1-12, which
+  need a qualified or digital signature; a simple electronic signature is freely
+  assessed by the court. See `esign-field-placement`.
 - **Language and governing law:** state which language version prevails and the
   governing law and forum explicitly.
 - **Personal data:** signer names and e-mail addresses in specs and outputs are

@@ -74,7 +74,7 @@ test('rejects unknown roles and missing required fields', () => {
 test('explicit Markdown-only build writes draft without converter activity', () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-build-agreement-'));
   try {
-    const result = builder.build(templatePath, specPath, outDir, { markdownOnly: true, pandoc: false, now: new Date('2030-01-01T00:00:00Z') });
+    const result = builder.build(templatePath, specPath, outDir, { markdownOnly: true, pandoc: false });
     assert.ok(fs.existsSync(result.markdown));
     assert.strictEqual(path.basename(result.markdown), 'AcmeSupplier MASTER.md');
     assert.strictEqual(result.docxSkipped, true);

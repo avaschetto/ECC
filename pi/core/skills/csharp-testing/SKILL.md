@@ -160,6 +160,11 @@ public async Task PlaceOrderAsync_PersistsOrder()
 Integration tests must **never** touch the real database. Point the application at a
 throw-away database through configuration instead of swapping the EF Core provider:
 
+The examples in this section use xUnit v2 signatures. In xUnit v3 `IAsyncLifetime` returns
+`ValueTask` and extends `IAsyncDisposable`, which collides with the `ValueTask DisposeAsync()`
+that `WebApplicationFactory` already declares: implement the interface members explicitly and
+check the xUnit v3 migration guide rather than only changing `Task` to `ValueTask`.
+
 ```csharp
 public sealed class OrderApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -230,7 +235,7 @@ Notes:
 
 ### Testing with Testcontainers
 
-xUnit v2 signatures shown; in xUnit v3 the `IAsyncLifetime` methods return `ValueTask`.
+xUnit v2 signatures shown (see the note at the start of this section for xUnit v3).
 
 ```csharp
 public sealed class PostgresOrderRepositoryTests : IAsyncLifetime

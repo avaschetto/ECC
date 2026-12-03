@@ -28,7 +28,7 @@ When invoked:
 - **SQL Injection**: String concatenation/interpolation in queries — use parameterized queries or EF Core
 - **Command Injection**: Unvalidated input in `Process.Start` — validate and sanitize
 - **Path Traversal**: User-controlled file paths — use `Path.GetFullPath` + prefix check against the allowed root with a trailing separator (otherwise `/data2` passes a `/data` check)
-- **Insecure Deserialization**: `BinaryFormatter` (always throws from .NET 9; older targets remain vulnerable), Newtonsoft.Json with any `TypeNameHandling` other than `None` (`Auto` and `Objects` are exploitable too); `System.Text.Json` has no `TypeNameHandling`
+- **Insecure Deserialization**: `BinaryFormatter` (the in-box implementation throws from .NET 9, but the unsupported `System.Runtime.Serialization.Formatters` compatibility package restores it with its vulnerabilities, so flag that package too; older targets remain vulnerable), Newtonsoft.Json with any `TypeNameHandling` other than `None` (`Auto` and `Objects` are exploitable too); `System.Text.Json` has no `TypeNameHandling`
 - **Hardcoded secrets**: API keys, connection strings in source — use configuration/secret manager; report file and line, never the secret value
 - **CSRF/XSS**: Missing `[ValidateAntiForgeryToken]`, unencoded output in Razor
 
