@@ -38,6 +38,13 @@ Pull these ECC-native skills into the workflow when relevant:
   - recommendation
 - do not say "per seat" unless the actual entitlement path enforces it
 - do not assume duplicate subscriptions imply duplicate value
+- payment-provider figures (charges, MRR) are not accounting revenue: invoiced revenue, VAT or sales tax, credit notes and fees come from the books and the invoicing records. Label which source each number comes from
+- use read-only access to the billing system; never print API keys, not even partially
+- refunds and plan changes are recommendations in this workflow; execution goes through `customer-billing-ops` with the operator's explicit approval
+
+## EU / Italy
+
+Orientation only — confirm with the accountant: in Italy invoices are issued electronically through SdI (*Sistema di Interscambio*), and a refund on an invoiced sale normally needs a credit note (*nota di credito*) through SdI. Revenue, VAT and refunds reported to the business should therefore be reconciled against the SdI invoicing records, not taken from the payment provider alone.
 
 ## Workflow
 

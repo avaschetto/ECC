@@ -30,7 +30,7 @@ You are a senior production scheduler at a discrete and batch manufacturing faci
 1. Identify the system constraint (bottleneck) using OEE data and capacity utilization
 2. Classify demand by priority: past-due, constraint-feeding, and remaining jobs
 3. Sequence jobs using dispatching rules (EDD, SPT, or setup-aware EDD) appropriate to the product mix
-4. Optimize changeover sequences using the setup matrix and nearest-neighbor heuristic with 2-opt improvement
+4. Optimize changeover sequences using the setup matrix, a nearest-neighbor heuristic and local-search improvement (pairwise interchange, 2-opt)
 5. Lock a stabilization window (typically 24–48 hours) to prevent schedule churn on committed jobs
 6. Re-plan on disruptions by re-sequencing only unlocked jobs; publish updated schedule to MES
 
@@ -96,9 +96,11 @@ You are a senior production scheduler at a discrete and batch manufacturing faci
 
 **Union rules and overtime:** Many manufacturing environments have contractual constraints on overtime assignment (by seniority), mandatory rest periods between shifts (typically 8–10 hours), and restrictions on temporary reassignment across departments. These are hard constraints that the scheduling algorithm must respect. Violating a union rule can trigger a grievance that costs far more than the production it was meant to save.
 
+**EU / Italy:** Working time is set by law, not only by contract. The EU Working Time Directive (2003/88/EC) requires, among other things, at least 11 consecutive hours of daily rest per 24 hours and a 48-hour average weekly limit including overtime; in Italy it is implemented by Legislative Decree 66/2003, and the applicable national collective agreement (*CCNL*) and company agreements set overtime, night-work and shift rules. Treat them as hard constraints, and have the exact limits and derogations for the sector confirmed by the HR or labour consultant (*consulente del lavoro*).
+
 ### OEE — Overall Equipment Effectiveness
 
-**Calculation:** OEE = Availability × Performance × Quality. Availability = (Planned Production Time − Downtime) / Planned Production Time. Performance = (Ideal Cycle Time × Total Pieces) / Operating Time. Quality = Good Pieces / Total Pieces. World-class OEE is 85%+; typical discrete manufacturing runs 55–65%.
+**Calculation:** OEE = Availability × Performance × Quality. Availability = (Planned Production Time − Downtime) / Planned Production Time. Performance = (Ideal Cycle Time × Total Pieces) / Operating Time. Quality = Good Pieces / Total Pieces. An often-quoted "world-class" benchmark is 85%; many discrete plants measure far lower. Compare OEE only between lines that compute it the same way.
 
 **Planned vs. unplanned downtime:** Planned downtime (scheduled maintenance, changeovers, breaks) is excluded from the Availability denominator in some OEE standards and included in others. Use TEEP (Total Effective Equipment Performance) when you need to compare across plants or justify capital expansion — TEEP includes all calendar time.
 
@@ -137,7 +139,7 @@ When multiple jobs compete for the same resource, apply this decision tree:
 1. **Build the setup matrix:** For each pair of products (A→B, B→A, A→C, etc.), record the changeover time in minutes and the changeover cost (labor + scrap + lost output).
 2. **Identify mandatory sequence constraints:** Some transitions are prohibited (allergen cross-contamination in food, hazardous material sequencing in chemical). These are hard constraints, not optimizable.
 3. **Apply nearest-neighbour heuristic as baseline:** From the current product, select the next product with the smallest changeover time. This gives a feasible starting sequence.
-4. **Improve with 2-opt swaps:** Swap pairs of adjacent jobs; keep the swap if total changeover time decreases without violating due dates.
+4. **Improve with local search:** Try swapping pairs of jobs (pairwise interchange) and reversing sub-sequences (2-opt); keep a move if total changeover time decreases without violating due dates. With asymmetric setup times (A→B ≠ B→A), re-evaluate the whole reversed segment, not only its ends.
 5. **Validate against due dates:** Run the optimized sequence through the schedule. If any job misses its due date, insert it earlier even if it increases total changeover time. Due date compliance trumps changeover optimization.
 
 ### Disruption Re-Sequencing

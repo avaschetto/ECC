@@ -75,6 +75,16 @@ Understanding how different carrier types operate changes your resolution strate
 - **Documentation required:** Original BOL (showing clean tender), delivery receipt (showing exception), commercial invoice (proving value), inspection report, photographs, repair estimates or replacement quotes, packaging specifications.
 - **Carrier response:** Carrier has 30 days to acknowledge, 120 days to pay or decline. If they decline, you have 2 years from the decline date to file suit.
 
+### EU / Italy
+
+The rules above are US rules (Carmack applies only to US domestic surface carriage). Shipments from or within the EU follow the law governing each contract of carriage. Orientation only — check the current text and the contract, and involve the insurer or a transport lawyer for significant claims:
+
+- **International road carriage — CMR Convention:** apparent loss or damage must be reserved at delivery; non-apparent loss or damage in writing within 7 days of delivery (Sundays and public holidays excluded); delay in writing within 21 days from the goods being placed at the consignee's disposal (Art. 30). Liability is limited to 8.33 SDR per kg of gross weight unless a higher value or special interest was declared (Art. 23). Claims are time-barred after 1 year, 3 years for wilful misconduct; a written claim suspends the period until the carrier rejects it in writing (Art. 32).
+- **Domestic road carriage in Italy — Civil Code (arts. 1678 ff.):** acceptance without reservation extinguishes claims except for non-apparent loss or damage reported within the short term of art. 1698; the per-kg liability limit is set by art. 1696; claims are time-barred under art. 2951 (in general 1 year). Under Italian road-haulage rules an unpaid subcarrier can claim payment directly from the shipper, which matters when a broker or forwarder becomes insolvent.
+- **Air — Montreal Convention** and **sea — Hague-Visby Rules** apply as described above for most European trades.
+- **Dangerous goods** move under ADR (road), IMDG (sea) and IATA DGR (air); perishable foodstuffs in international road transport also fall under the ATP agreement.
+- Carrier, forwarder and insurance conditions often add shorter notice periods than the law.
+
 ### Seasonal and Cyclical Patterns
 
 - **Peak season (Oct-Jan):** Exception rates increase 30-50%. Carrier networks are strained. Transit times extend. Claims departments slow down. Build buffer into commitments.
@@ -116,7 +126,7 @@ Assess every exception on three axes and take the highest severity:
 
 ### Eat-the-Cost vs Fight-the-Claim
 
-This is the most common judgment call. Thresholds:
+This is the most common judgment call. Whatever the decision, send the written reservation or notice within the legal or contractual deadline anyway: it preserves the option to claim and costs little. Thresholds:
 
 - **< $500 and carrier relationship is strong:** Absorb. The admin cost of claims processing ($150-250 internal) makes it negative-ROI. Log for carrier scorecard.
 - **$500 - $2,500:** File claim but don't escalate aggressively. This is the "standard process" zone. Accept partial settlements above 70% of value.
@@ -148,7 +158,7 @@ These are situations where the obvious approach is wrong. Brief summaries are in
 
 5. **Partial deliveries against single BOL:** Multiple delivery attempts where quantities don't match. Maintain a running tally. Don't file shortage claim until all partials are reconciled — carriers will use premature claims as evidence of shipper error.
 
-6. **Broker insolvency mid-shipment:** Your freight is on a truck, the broker who arranged it goes bankrupt. The actual carrier has a lien right. Determine quickly: is the carrier paid? If not, negotiate directly with the carrier for release.
+6. **Broker insolvency mid-shipment:** Your freight is on a truck, the broker who arranged it goes bankrupt. The actual carrier may assert a lien (and in some jurisdictions, such as Italy, a direct claim for payment against the shipper). Determine quickly: is the carrier paid? If not, negotiate directly with the carrier for release.
 
 7. **Concealed damage discovered at final customer:** You delivered to distributor, distributor delivered to end customer, end customer finds damage. The chain-of-custody documentation determines who bears the loss.
 

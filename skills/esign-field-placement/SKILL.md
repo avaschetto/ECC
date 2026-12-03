@@ -17,7 +17,9 @@ an executable browser controller or proof of browser enforcement.
 - Field positions drift between runs, or fields land on the wrong recipient.
 - You need screenshots and a draft envelope for operator review before send.
 - The automation runs through an attached browser session (remote debugging
-  port) rather than a vendor API.
+  port) rather than a vendor API. A remote debugging port gives full control
+  of a signed-in browser: bind it to localhost only, use a dedicated browser
+  profile, and close it when the run ends.
 
 ## How It Works
 
@@ -157,6 +159,29 @@ in filenames. This procedure requires a caller implementation; it does not ship 
 - Every argument is plain text; no credentials or tokens are passed.
 
 Checklist: [references/placement-checklist.md](references/placement-checklist.md).
+
+## EU / Italy
+
+Placing fields correctly does not decide whether the signature is legally
+adequate. Orientation only — choose the signature level with a lawyer before
+preparing the envelope:
+
+- Under eIDAS (Regulation (EU) No 910/2014, as amended) a **qualified
+  electronic signature** has the legal effect of a handwritten signature in
+  every Member State. **Advanced** and **simple** electronic signatures cannot
+  be denied legal effect solely for being electronic, but their evidential
+  weight is assessed case by case.
+- In Italy the Digital Administration Code (CAD, Legislative Decree 82/2005)
+  treats qualified signatures (e.g. *firma digitale*) and, in many cases,
+  advanced signatures as satisfying written form; a simple electronic signature
+  — what many web composers produce by default with a typed name or drawn mark
+  and an e-mail link — is freely assessed by the court.
+- Contracts that require written form, and the specific approval of onerous
+  standard terms (Italian Civil Code arts. 1341-1342), may therefore need an
+  advanced or qualified signature rather than a plain web signature.
+- The envelope carries personal data (names, e-mail addresses, signature-page
+  screenshots): use a provider and data-processing terms acceptable under the
+  GDPR, and keep evidence files only as long as the retention policy allows.
 
 ## Examples
 

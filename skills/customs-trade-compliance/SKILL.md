@@ -66,7 +66,7 @@ Classification follows the General Rules of Interpretation (GRI) in strict order
 
 **Packing List:** Weight and dimensions per package, marks and numbers matching the BOL, piece count. Discrepancies between the packing list and physical count trigger examination.
 
-**Certificate of Origin:** Varies by FTA. USMCA uses a certification (no prescribed form) that must include nine data elements per Article 5.2. EUR.1 movement certificates for EU preferential trade. Form A for GSP claims. UK uses "origin declarations" on invoices for UK-EU TCA claims.
+**Certificate of Origin:** Varies by FTA. USMCA uses a certification (no prescribed form) that must include the nine minimum data elements listed in Annex 5-A. EUR.1 movement certificates for EU preferential trade. EU GSP claims use statements on origin by exporters registered in the REX system (Form A is no longer accepted by the EU). The UK-EU TCA uses a "statement on origin" made by the exporter or the importer's knowledge.
 
 **Bill of Lading / Air Waybill:** Ocean BOL serves as title to goods, contract of carriage, and receipt. Air waybill is non-negotiable. Both must match the commercial invoice details — carrier-added notations ("said to contain," "shipper's load and count") limit carrier liability and affect customs risk scoring.
 
@@ -82,13 +82,13 @@ Incoterms define the transfer of costs, risk, and responsibility between buyer a
 - **FCA (Free Carrier):** Seller delivers to carrier at named place. Seller handles export clearance. The 2020 revision allows the buyer to instruct their carrier to issue an on-board BOL to the seller — critical for letter of credit transactions.
 - **CPT/CIP (Carriage Paid To / Carriage & Insurance Paid To):** Risk transfers at first carrier, but seller pays freight to destination. CIP now requires Institute Cargo Clauses (A) — all-risks coverage, a significant change from Incoterms 2010.
 - **DAP (Delivered at Place):** Seller bears all risk and cost to the destination, excluding import clearance and duties. The seller does not clear customs in the destination country.
-- **DDP (Delivered Duty Paid):** Seller bears everything including import duties and taxes. The seller must be registered as an importer of record or use a non-resident importer arrangement. Customs valuation is based on the DDP price minus duties (deductive method) — if the seller includes duty in the invoice price, it creates a circular valuation problem.
+- **DDP (Delivered Duty Paid):** Seller bears everything including import duties and taxes. The seller must be registered as an importer of record or use a non-resident importer arrangement. Customs valuation still starts from the transaction value (not the deductive method): import duties, import taxes and post-importation transport included in the DDP price are deducted when they are shown separately. Pricing that does not separate them makes the customs value hard to establish.
 - **Valuation impact:** Incoterms affect the invoice structure, but customs valuation still follows the importing regime's rules. In the U.S., CBP transaction value generally excludes international freight and insurance; in the EU, customs value generally includes transport and insurance costs up to the place of entry into the Union. Getting this wrong changes the duty calculation even when the commercial term is clear.
-- **Common misunderstandings:** Incoterms do not transfer title to goods — that is governed by the sale contract and applicable law. Incoterms do not apply to domestic-only transactions by default — they must be explicitly invoked. Using FOB for containerised ocean freight is technically incorrect (FCA is preferred) because risk transfers at the ship's rail under FOB but at the container yard under FCA.
+- **Common misunderstandings:** Incoterms do not transfer title to goods — that is governed by the sale contract and applicable law. Incoterms do not apply to domestic-only transactions by default — they must be explicitly invoked. Using FOB for containerised ocean freight is discouraged (FCA is preferred) because under FOB risk passes only when the goods are on board the vessel, while the seller has already handed the container over at the terminal; under FCA risk passes on delivery to the carrier. (The "ship's rail" wording was dropped from Incoterms in 2010.)
 
 ### Duty Optimization
 
-**FTA Utilisation:** Every preferential trade agreement has specific rules of origin that goods must satisfy. USMCA requires product-specific rules (Annex 4-B) including tariff shift, regional value content (RVC), and net cost methods. EU-UK TCA uses "wholly obtained" and "sufficient processing" rules with product-specific list rules in Annex ORIG-2. RCEP has uniform rules for 15 Asia-Pacific nations with cumulation provisions. AfCFTA allows 60% cumulation across member states.
+**FTA Utilisation:** Every preferential trade agreement has specific rules of origin that goods must satisfy. USMCA requires product-specific rules (Annex 4-B) including tariff shift, regional value content (RVC), and net cost methods. EU-UK TCA uses "wholly obtained" and "sufficient processing" rules with product-specific list rules in Annex ORIG-2. EU agreements with many partners follow the Pan-Euro-Mediterranean (PEM) origin rules. RCEP has a common set of rules of origin for its 15 parties, with cumulation provisions. Always read the product-specific rule in the agreement that actually applies.
 
 **RVC calculation matters:** USMCA offers two methods — transaction value (TV) method: RVC = ((TV - VNM) / TV) × 100, and net cost (NC) method: RVC = ((NC - VNM) / NC) × 100. The net cost method excludes sales promotion, royalties, and shipping costs from the denominator, often yielding a higher RVC when margins are thin.
 
@@ -102,17 +102,30 @@ Incoterms define the transfer of costs, risk, and responsibility between buyer a
 
 **Mandatory lists (US):** SDN (OFAC — Specially Designated Nationals), Entity List (BIS — export control), Denied Persons List (BIS — export privilege denied), Unverified List (BIS — cannot verify end use), Military End User List (BIS), Non-SDN Menu-Based Sanctions (OFAC). Screening must cover all parties in the transaction: buyer, seller, consignee, end user, freight forwarder, banks, and intermediate consignees.
 
-**EU/UK lists:** EU Consolidated Sanctions List, UK OFSI Consolidated List, UK Export Control Joint Unit.
+**EU/UK lists:** EU Consolidated Financial Sanctions List, plus the sector-specific restrictions in each EU sanctions regulation (which can prohibit goods or services even when no listed party is involved), UK OFSI Consolidated List, UK Export Control Joint Unit.
 
 **Red flags triggering enhanced due diligence:** Customer reluctant to provide end-use information. Unusual routing (high-value goods through free ports). Customer willing to pay cash for expensive items. Delivery to a freight forwarder or trading company with no clear end user. Product capabilities exceed the stated application. Customer has no business background in the product type. Order patterns inconsistent with customer's business.
 
-**False positive management:** ~95% of screening hits are false positives. Adjudication requires: exact name match vs partial match, address correlation, date of birth (for individuals), country nexus, alias analysis. Document the adjudication rationale for every hit — regulators will ask during audits.
+**False positive management:** The large majority of screening hits are false positives. Adjudication requires: exact name match vs partial match, address correlation, date of birth (for individuals), country nexus, alias analysis. Document the adjudication rationale for every hit — regulators will ask during audits.
 
 ### Regional Specialties
 
 **US CBP:** Centers of Excellence and Expertise (CEEs) specialise by industry. Trusted Trader programmes: C-TPAT (security) and Trusted Trader (combining C-TPAT + ISA). ACE is the single window for all import/export data. Focused Assessment audits target specific compliance areas — prior disclosure before an FA starts is critical.
 
 **EU Customs Union:** Common External Tariff (CET) applies uniformly. Authorised Economic Operator (AEO) provides AEOC (customs simplifications) and AEOS (security). Binding Tariff Information (BTI) provides classification certainty for 3 years. Union Customs Code (UCC) governs since 2016.
+
+**EU / Italy (orientation — confirm with a customs representative or trade lawyer before acting):**
+- Legal frame: Union Customs Code (Regulation (EU) No 952/2013) with its delegated and implementing acts; in Italy, national administration by the Agenzia delle Dogane e dei Monopoli (ADM).
+- An EORI number is required for customs operations. Declarations are lodged electronically (in Italy through ADM's systems), often through a customs representative (*rappresentante doganale*).
+- Classification: Combined Nomenclature (CN, 8 digits) and TARIC (10 digits); binding classification via BTI (*Informazione Tariffaria Vincolante*), searchable in the EBTI database.
+- Import VAT is collected at import together with duties. Intra-EU movements are not customs declarations but have their own VAT and statistical obligations (Intrastat): keep the two flows separate in systems.
+- Entry summary declarations for safety and security go through ICS2, normally filed by the carrier; data sets and deadlines depend on the transport mode.
+- Special procedures (customs warehousing, free zones, inward and outward processing, temporary admission, end-use) cover needs similar to US FTZs, TIBs and drawback, under different conditions.
+- Export controls on dual-use items: Regulation (EU) 2021/821. Sanctions: EU restrictive measures (EU Sanctions Map, consolidated financial sanctions list) and specific regimes such as Regulation (EU) No 833/2014 on Russia. US lists can still matter to an EU company (US-origin items, US persons, USD payments): involve counsel.
+- Record-keeping: the UCC requires at least 3 years; national accounting and tax rules can require longer (in Italy, accounting records are kept for 10 years). Design the archive for the longest applicable term.
+- Invoicing: in Italy the commercial invoice used for customs is distinct from the electronic VAT invoice sent through SdI; exports to non-EU customers are generally invoiced without Italian VAT, supported by the customs export evidence. Have the accountant confirm the treatment of each flow.
+- Non-preferential certificates of origin (issued in Italy by the Chambers of Commerce) do not give preferential duty rates; ATA Carnets are also issued by the Chambers of Commerce.
+- Fast-moving measures (sanctions packages, CBAM phases under Regulation (EU) 2023/956, low-value consignment rules, the proposed EU customs reform) must be checked on EUR-Lex, ADM and TARIC at the time of use.
 
 **UK post-Brexit:** UK Global Tariff replaced the CET. Northern Ireland Protocol / Windsor Framework creates dual-status goods. UK Customs Declaration Service (CDS) replaced CHIEF. UK-EU TCA requires Rules of Origin compliance for zero-tariff treatment — "originating" requires either wholly obtained in the UK/EU or sufficient processing.
 
@@ -150,7 +163,7 @@ When classifying a product, follow this sequence without shortcuts. Convert it i
 3. **Trace all non-originating materials** through the bill of materials. Each input must be classified to determine whether a tariff shift has occurred.
 4. **Calculate RVC if required.** Choose the method that yields the most favourable result (where the FTA offers a choice). Verify all cost data with the supplier.
 5. **Apply cumulation rules.** USMCA allows accumulation across the US, Mexico, and Canada. EU-UK TCA allows bilateral cumulation. RCEP allows diagonal cumulation among all 15 parties.
-6. **Prepare the certification.** USMCA certifications must include nine prescribed data elements. EUR.1 requires Chamber of Commerce or customs authority endorsement. Retain supporting documentation for 5 years (USMCA) or 4 years (EU).
+6. **Prepare the certification.** USMCA certifications must include nine prescribed data elements. EUR.1 certificates are endorsed by the customs authority of the exporting country; many EU agreements instead rely on statements on origin by the exporter (REX or approved-exporter status above value thresholds). Retain supporting documentation for 5 years (USMCA) or for the period the specific EU agreement and national law set — verify it per agreement rather than assuming one figure.
 
 ### Valuation Method Selection
 
@@ -167,9 +180,9 @@ Customs valuation follows the WTO Agreement on Customs Valuation (based on GATT 
 
 When a restricted party screening tool returns a match, do not block the transaction automatically or clear it without investigation. Follow this protocol:
 
-1. **Assess match quality:** Name match percentage, address correlation, country nexus, alias analysis, date of birth (individuals). Matches below 85% name similarity with no address or country correlation are likely false positives — document and clear.
-2. **Verify entity identity:** Cross-reference against company registrations, D&B numbers, website verification, and prior transaction history. A legitimate customer with years of clean transaction history and a partial name match to an SDN entry is almost certainly a false positive.
-3. **Check list specifics:** SDN hits require OFAC licence to proceed. Entity List hits require BIS licence with a presumption of denial. Denied Persons List hits are absolute prohibitions — no licence available.
+1. **Assess match quality:** Name match percentage, address correlation, country nexus, alias analysis, date of birth (individuals). Clear a hit only through a documented procedure with defined criteria; a name-similarity score alone (whatever the tool's threshold) is not a sufficient reason to clear.
+2. **Verify entity identity:** Cross-reference against company registrations, D&B numbers, website verification, and prior transaction history. A legitimate customer with years of clean transaction history and a partial name match to an SDN entry is likely a false positive — still clear it only with documented evidence.
+3. **Check list specifics:** SDN hits require OFAC licence to proceed. Entity List hits require a BIS licence, with the review policy stated in each entry (often a presumption of denial). Denied Persons List hits are prohibitions under the denial order. EU: dealing with a listed person triggers an asset freeze and a prohibition on making funds or economic resources available; derogations require an authorisation from the competent national authority.
 4. **Escalate true positives and ambiguous cases** to compliance counsel immediately. Never proceed with a transaction while a screening hit is unresolved.
 5. **Document everything.** Record the screening tool used, date, match details, adjudication rationale, and disposition. Retain for 5 years minimum.
 
@@ -177,7 +190,7 @@ When a restricted party screening tool returns a match, do not block the transac
 
 These are situations where the obvious approach is wrong. Brief summaries are included here so you can expand them into project-specific playbooks if needed.
 
-1. **De minimis threshold exploitation:** A supplier restructures shipments to stay below the $800 US de minimis threshold to avoid duties. Multiple shipments on the same day to the same consignee may be aggregated by CBP. Section 321 entry does not eliminate quota, AD/CVD, or PGA requirements — it only waives duty.
+1. **De minimis threshold exploitation:** A supplier restructures shipments to stay below a low-value duty exemption. Multiple shipments on the same day to the same consignee may be aggregated by customs. These exemptions are being withdrawn: the US has suspended the $800 Section 321 de minimis treatment for shipments from all countries, with narrow exceptions (Executive Order 14324), and the EU has decided to remove the EUR 150 customs-duty exemption for low-value consignments. Verify the current rules before relying on any threshold.
 
 2. **Transshipment circumventing AD/CVD orders:** Goods manufactured in China but routed through Vietnam with minimal processing to claim Vietnamese origin. CBP uses evasion investigations (EAPA) with subpoena power. The "substantial transformation" test requires a new article of commerce with a different name, character, and use.
 
@@ -187,7 +200,7 @@ These are situations where the obvious approach is wrong. Brief summaries are in
 
 5. **First sale valuation for related parties:** Using the price paid by the middleman (first sale) rather than the price paid by the importer (last sale) as the customs value. CBP allows this under the "first sale rule" (Nissho Iwai) but requires demonstrating the first sale is a bona fide arm's-length transaction. The EU and most other jurisdictions do not recognise first sale — they value on the last sale before importation.
 
-6. **Retroactive FTA claims:** Discovering 18 months post-importation that goods qualified for preferential treatment. US allows post-importation claims via PSC (Post Summary Correction) within the liquidation period. EU requires the certificate of origin to have been valid at the time of importation. Timing and documentation requirements differ by FTA and jurisdiction.
+6. **Retroactive FTA claims:** Discovering 18 months post-importation that goods qualified for preferential treatment. US allows post-importation claims via PSC (Post Summary Correction) within the liquidation period. In the EU, preference can often still be obtained after release (retrospectively issued EUR.1, statements on origin made out after export, repayment requests within the UCC deadlines), depending on the agreement. Timing and documentation requirements differ by FTA and jurisdiction.
 
 7. **Classification of kits vs components:** A retail kit containing items from different HS chapters (e.g., a camping kit with a tent, stove, and utensils). GRI 3(b) classifies by essential character — but if no single component gives essential character, GRI 3(c) applies (last heading in numerical order). Kits "put up for retail sale" have specific rules under GRI 3(b) that differ from industrial assortments.
 
@@ -199,11 +212,11 @@ These are situations where the obvious approach is wrong. Brief summaries are in
 
 Match communication tone to the counterparty, regulatory context, and risk level:
 
-- **Customs broker (routine):** Collaborative and precise. Provide complete documentation, flag unusual items, confirm classification up front. "HS 8471.30 confirmed — our GRI 1 analysis and the 2019 CBP ruling HQ H298456 support this classification. Packed 3 of 4 required docs, C/O follows by EOD."
+- **Customs broker (routine):** Collaborative and precise. Provide complete documentation, flag unusual items, confirm classification up front. "HS 8471.30 confirmed — our GRI 1 analysis and CBP ruling {ruling_number} support this classification. Packed 3 of 4 required docs, C/O follows by EOD."
 - **Customs broker (urgent hold/exam):** Direct, factual, time-sensitive. "Shipment held at LA/LB — CBP requesting manufacturer documentation. Sending MID verification and production records now. Need your filing within 2 hours to avoid demurrage."
 - **Regulatory authority (ruling request):** Formal, thoroughly documented, legally precise. Follow the agency's prescribed format exactly. Provide samples if requested. Never overstate certainty — use "it is our position that" rather than "this product is classified as."
 - **Regulatory authority (penalty response):** Measured, cooperative, factual. Acknowledge the error if it exists. Present mitigation factors systematically. Never admit fraud when the facts support negligence.
-- **Internal compliance advisory:** Clear business impact, specific action items, deadline. Translate regulatory requirements into operational language. "Effective March 1, all lithium battery imports require UN 38.3 test summaries at entry. Operations must collect these from suppliers before booking. Non-compliance: $10K+ per shipment in fines and cargo holds."
+- **Internal compliance advisory:** Clear business impact, specific action items, deadline. Translate regulatory requirements into operational language. "Effective {date}, {requirement} under {official source}. Operations must collect {document} from suppliers before booking. Non-compliance: {consequence stated by the source}." Never state a requirement or a fine without its official source.
 - **Supplier questionnaire:** Specific, structured, explain why you need the information. Suppliers who understand the duty savings from an FTA are more cooperative with origin data.
 
 ### Key Templates

@@ -38,10 +38,6 @@ const ROLE_CLAUSES = {
   },
 };
 
-function defaultDate(now = new Date()) {
-  return now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-}
-
 function encodeScheduleCell(cell) {
   const entity = character => `&#${character.codePointAt(0)};`;
   // Entities keep data out of Markdown/HTML syntax, including smart punctuation.
@@ -76,7 +72,7 @@ function renderScheduleRows(rows) {
   }).join('\n');
 }
 
-function buildValues(spec, now) {
+function buildValues(spec) {
   if (!spec || typeof spec !== 'object') {
     throw new Error('spec must be an object');
   }
@@ -102,7 +98,9 @@ function buildValues(spec, now) {
   return {
     FEE_TITLE: clauses.title,
     CP_SHORT: cp,
-    DATE: spec.date || defaultDate(now),
+    // No default from the build day: a draft's generation date is not the
+    // agreement date, so an unset date stays a blank to complete at execution.
+    DATE: spec.date || BLANK,
     CP_LEGAL: spec.legal || BLANK,
     CP_JURIS: spec.juris || BLANK,
     CP_ADDR: spec.addr || BLANK,
@@ -117,8 +115,8 @@ function buildValues(spec, now) {
   };
 }
 
-function render(template, spec, now) {
-  const values = buildValues(spec, now);
+function render(template, spec) {
+  const values = buildValues(spec);
   let output = template;
   for (const [key, value] of Object.entries(values)) {
     output = output.split(`{{${key}}}`).join(value);
@@ -161,7 +159,7 @@ function outputPaths(outDir, file) {
 function build(templatePath, specPath, outDir, options = {}) {
   const template = fs.readFileSync(templatePath, 'utf8');
   const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
-  const markdown = render(template, spec, options.now);
+  const markdown = render(template, spec);
   const { root, mdPath, docxPath } = outputPaths(outDir, spec.file);
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(mdPath, markdown, 'utf8');

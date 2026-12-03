@@ -27,7 +27,8 @@ The goal is to help the operator answer: who is this customer, what happened, wh
 
 ## Guardrails
 
-- Never expose secret keys, full card details, or unnecessary customer PII in the response
+- Never expose secret keys (not even partially), full card details, or unnecessary customer PII in the response
+- Investigation (reading customers, subscriptions, invoices, events) can proceed freely. Any write on the billing system — refund, cancellation, plan or seat change, coupon, invoice edit, payment-method action — moves money in production: present the proposed action with amounts and identifiers and execute it only after the operator's explicit approval for that action. Prefer test mode or a restricted read-only key while investigating
 - Do not refund blindly; first classify the issue
 - Distinguish among:
   - accidental duplicate purchase
@@ -36,6 +37,13 @@ The goal is to help the operator answer: who is this customer, what happened, wh
   - failed or incomplete checkout
   - cancellation due to missing self-serve controls
 - For annual plans, team plans, and prorated states, verify the contract shape before taking action
+
+## EU / Italy
+
+Orientation only — have the accountant or a consumer-law professional confirm the treatment of each case:
+
+- A payment-provider refund is not a fiscal document. If the original sale was invoiced (in Italy: an electronic invoice through SdI, or a commercial receipt for retail), the refund normally needs the matching document — a credit note (*nota di credito*) sent through SdI for invoices — issued by whoever keeps the books. Flag it in the handoff; VAT, timing and partial refunds are for the accountant to confirm.
+- For EU consumers, the 14-day right of withdrawal for distance contracts (Directive 2011/83/EU; in Italy the Consumer Code) can apply to subscriptions, with specific rules for digital content and services. When a customer invokes it, check the legal conditions instead of applying a goodwill policy.
 
 ## Workflow
 
@@ -71,7 +79,7 @@ Put the case into one bucket before acting:
 
 ### 3. Take the safest reversible action first
 
-Preferred order:
+Present the plan and get the operator's approval before executing any write. Preferred order:
 
 1. restore self-serve management
 2. fix duplicate or broken billing state
@@ -101,8 +109,9 @@ Treat those as ECC or website follow-up items, not just support incidents.
 End with:
 
 - customer state summary
-- action taken
+- action taken (and the operator's approval for it)
 - revenue impact
+- fiscal document needed (credit note, corrected invoice) and who issues it
 - follow-up text to send
 - product or backlog issue to create
 

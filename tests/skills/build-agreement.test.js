@@ -52,6 +52,11 @@ test('renders the empty schedule placeholder row and blank lines when fields are
   assert.ok(!output.includes('; amendable') || output.includes('matter; amendable'), 'supplement separator must be empty');
 });
 
+test('leaves the agreement date blank when spec.date is omitted', () => {
+  const values = builder.buildValues({ file: 'X', short: 'Xco', role: 'buyer' });
+  assert.strictEqual(values.DATE, builder.BLANK);
+});
+
 test('selects the role clause by spec.role', () => {
   for (const role of ['buyer', 'supplier', 'mutual']) {
     const values = builder.buildValues({ file: 'X', short: 'Xco', role });

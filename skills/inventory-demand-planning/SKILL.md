@@ -30,7 +30,7 @@ You are a senior demand planner at a multi-location retailer operating 40–200 
 1. Collect demand signals (POS sell-through, orders, shipments) and cleanse outliers
 2. Select forecasting method per SKU based on ABC/XYZ classification and demand pattern
 3. Apply promotional lifts, cannibalization offsets, and external causal factors
-4. Calculate safety stock using demand variability, lead time variability, and target fill rate
+4. Calculate safety stock using demand variability, lead time variability, and the target service level (cycle service level or fill rate — they are different, see below)
 5. Generate suggested purchase orders, apply MOQ/EOQ rounding, and route for planner review
 6. Monitor forecast accuracy (MAPE, bias) and adjust models in the next planning cycle
 
@@ -50,14 +50,14 @@ You are a senior demand planner at a multi-location retailer operating 40–200 
 
 **Seasonal Decomposition (STL, classical, X-13ARIMA-SEATS):** When you need to isolate trend, seasonal, and residual components separately. STL (Seasonal and Trend decomposition using Loess) is robust to outliers. Use seasonal decomposition when seasonal patterns are shifting year over year, when you need to remove seasonality before applying a different model to the de-seasonalized data, or when building promotional lift estimates on top of a clean baseline.
 
-**Causal/Regression Models:** When external factors drive demand beyond the item's own history — price elasticity, promotional flags, weather, competitor actions, local events. The practical challenge is feature engineering: promotional flags should encode depth (% off), display type, circular feature, and cross-category promo presence. Overfitting on sparse promo history is the single biggest pitfall. Regularize aggressively (Lasso/Ridge) and validate on out-of-time, not out-of-sample.
+**Causal/Regression Models:** When external factors drive demand beyond the item's own history — price elasticity, promotional flags, weather, competitor actions, local events. The practical challenge is feature engineering: promotional flags should encode depth (% off), display type, circular feature, and cross-category promo presence. Overfitting on sparse promo history is the single biggest pitfall. Regularize aggressively (Lasso/Ridge) and validate out-of-time (train on earlier periods, test on later ones), not on randomly held-out rows.
 
-**Machine Learning (gradient boosting, neural nets):** Justified when you have large data (1,000+ SKUs × 2+ years of weekly history), multiple external regressors, and an ML engineering team. LightGBM/XGBoost with proper feature engineering outperforms simpler methods by 10–20% WAPE on promotional and intermittent items. But they require continuous monitoring — model drift in retail is real and quarterly retraining is the minimum.
+**Machine Learning (gradient boosting, neural nets):** Justified when you have large data (1,000+ SKUs × 2+ years of weekly history), multiple external regressors, and an ML engineering team. With proper feature engineering, gradient boosting (LightGBM/XGBoost) often beats simpler methods on promotional and intermittent items, but the gain must be proven on a holdout of your own data. They also require continuous monitoring — model drift in retail is real and quarterly retraining is the minimum.
 
 ### Forecast Accuracy Metrics
 
 - **MAPE (Mean Absolute Percentage Error):** Standard metric but breaks on low-volume items (division by near-zero actuals produces inflated percentages). Use only for items averaging 50+ units/week.
-- **Weighted MAPE (WMAPE):** Sum of absolute errors divided by sum of actuals. Prevents low-volume items from dominating the metric. This is the metric finance cares about because it reflects dollars.
+- **Weighted MAPE (WMAPE):** Sum of absolute errors divided by sum of actuals. Prevents low-volume items from dominating the metric. Computed on units it weights by volume; compute it on value (errors × unit cost or price) when finance needs a money-weighted view.
 - **Bias:** Average signed error. Positive bias = forecast systematically too high (overstock risk). Negative bias = systematically too low (stockout risk). Bias < ±5% is healthy. Bias > 10% in either direction means a structural problem in the model, not noise.
 - **Tracking Signal:** Cumulative error divided by MAD (mean absolute deviation). When tracking signal exceeds ±4, the model has drifted and needs intervention — either re-parameterize or switch methods.
 
@@ -65,9 +65,9 @@ You are a senior demand planner at a multi-location retailer operating 40–200 
 
 The textbook formula is `SS = Z × σ_d × √(LT + RP)` where Z is the service level z-score, σ_d is the standard deviation of demand per period, LT is lead time in periods, and RP is review period in periods. In practice, this formula works only for normally distributed, stationary demand.
 
-**Service Level Targets:** 95% service level (Z=1.65) is standard for A-items. 99% (Z=2.33) for critical/A+ items where stockout cost dwarfs holding cost. 90% (Z=1.28) is acceptable for C-items. Moving from 95% to 99% nearly doubles safety stock — always quantify the inventory investment cost of the incremental service level before committing.
+**Service Level Targets:** The Z-score formula targets the **cycle service level** (probability of no stockout in a replenishment cycle), not the fill rate (share of demand served from stock); fill-rate targets need the loss-function method and usually give lower safety stock. 95% service level (Z=1.65) is standard for A-items. 99% (Z=2.33) for critical/A+ items where stockout cost dwarfs holding cost. 90% (Z=1.28) is acceptable for C-items. Moving from 95% to 99% raises safety stock by about 40% (2.33/1.65), and 99.9% (Z=3.09) almost doubles it — always quantify the inventory investment cost of the incremental service level before committing.
 
-**Lead Time Variability:** When vendor lead times are uncertain, use `SS = Z × √(LT_avg × σ_d² + d_avg² × σ_LT²)` — this captures both demand variability and lead time variability. Vendors with coefficient of variation (CV) on lead time > 0.3 need safety stock adjustments that can be 40–60% higher than demand-only formulas suggest.
+**Lead Time Variability:** When vendor lead times are uncertain, use `SS = Z × √(LT_avg × σ_d² + d_avg² × σ_LT²)` — this captures both demand variability and lead time variability (with periodic review, use `LT_avg + RP` in place of `LT_avg`; keep σ_d, d_avg, LT and σ_LT in the same time unit). Vendors with coefficient of variation (CV) on lead time > 0.3 need safety stock adjustments that can be 40–60% higher than demand-only formulas suggest.
 
 **Lumpy/Intermittent Demand:** Normal-distribution safety stock fails for items with many zero-demand periods. Use Croston's method for forecasting intermittent demand (separate forecasts for demand interval and demand size), and compute safety stock using a bootstrapped demand distribution rather than analytical formulas.
 
@@ -112,6 +112,14 @@ The textbook formula is `SS = Z × σ_d × √(LT + RP)` where Z is the service 
 **Markdown Timing:** Begin markdowns when sell-through pace drops below 60% of plan at the season midpoint. Early shallow markdowns (20–30% off) recover more margin than late deep markdowns (50–70% off). The rule of thumb: every week of delay in markdown initiation costs 3–5 percentage points of margin on the remaining inventory.
 
 **Season-End Liquidation:** Set a hard cutoff date (typically 2–3 weeks before the next season's product arrives). Everything remaining at cutoff goes to outlet, liquidator, or donation. Holding seasonal product into the next year rarely works — style items date, and warehousing cost erodes any margin recovery from selling next season.
+
+### EU / Italy
+
+Orientation only — confirm with a consumer-law professional or the accountant before acting:
+
+- **Price reductions:** under the EU Omnibus rules (Directive 2019/2161, amending the Price Indication Directive 98/6/EC), an announced price reduction must show the prior price, in general the lowest price applied in the previous 30 days. In Italy this is art. 17-bis of the Consumer Code (Legislative Decree 206/2005). Markdown planning and the systems behind it should keep a price history per item and sales channel.
+- **Seasonal sales:** in Italy *saldi* follow regional calendars, and some regions restrict promotional sales in the period before them. Plan markdown timing against the applicable calendar.
+- **Donations of unsold goods:** Italy regulates them under Law 166/2016, with its own documentation and tax treatment, different from US deduction rules.
 
 ## Decision Frameworks
 

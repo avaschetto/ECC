@@ -35,7 +35,7 @@ Placeholders the reference script fills:
 
 | Placeholder | Source |
 | --- | --- |
-| `{{DATE}}` | `spec.date`, default today |
+| `{{DATE}}` | `spec.date`; when absent, a blank line to complete at execution (the build day is not the agreement date) |
 | `{{CP_SHORT}}` | `spec.short` |
 | `{{CP_LEGAL}}`, `{{CP_JURIS}}`, `{{CP_ADDR}}` | spec fields, or a blank line when the counterparty completes them at signing |
 | `{{ROLE_CLAUSE}}`, `{{FEE_TITLE}}`, `{{FEE_CLAUSE}}` | selected by `spec.role` from the role table |
@@ -191,6 +191,35 @@ Use the executed agreement's actual authority and notice requirements:
    record and rebuild a **draft consolidated view** for internal review, with a
    reference to the executed version and approved notice. This rebuild does not
    replace the signed agreement or prove legal effect.
+
+## EU / Italy
+
+The example template and role clauses are written in English-law style. The
+generator only assembles text: it does not make a clause valid in any legal
+system. Before using it with Italian-law agreements or Italian counterparties,
+have a lawyer review at least these points (pointers to check, not conclusions):
+
+- **Introducer and referral fees may qualify as brokerage** (*mediazione*,
+  Italian Civil Code arts. 1754 ff.). Italian rules tie the right to commission
+  to registration requirements (Law 39/1989 as amended), so an unregistered
+  introducer may be unable to claim the fee; the qualification depends on the facts.
+- **Standard terms used with many counterparties** can be general contract terms
+  (*condizioni generali di contratto*): under Civil Code arts. 1341-1342, onerous
+  clauses (limitation of liability, withdrawal, tacit renewal, choice of forum,
+  restrictions on contractual freedom) need specific written approval. How that
+  approval is given with an electronic signature is a point to settle with the lawyer.
+- **Non-circumvention and exclusivity** covenants may be assessed against the limits
+  on non-compete agreements (Civil Code art. 2596: written form, defined area or
+  activity, maximum duration) and against competition law.
+- **Signatures and written form:** under eIDAS (Regulation (EU) No 910/2014) and
+  the Italian Digital Administration Code (CAD), only a qualified electronic
+  signature is equivalent to a handwritten one; advanced and simple electronic
+  signatures carry different evidential weight. See `esign-field-placement`.
+- **Language and governing law:** state which language version prevails and the
+  governing law and forum explicitly.
+- **Personal data:** signer names and e-mail addresses in specs and outputs are
+  personal data under the GDPR; keep specs and generated files in access-controlled
+  storage, out of shared repositories, with the retention the privacy policy sets.
 
 ## Examples
 
