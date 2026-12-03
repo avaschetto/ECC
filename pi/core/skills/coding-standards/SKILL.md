@@ -112,21 +112,25 @@ items.push(newItem)     // BAD
 ### Error Handling
 
 ```typescript
-// PASS: GOOD: Comprehensive error handling
+// PASS: GOOD: Check the status and keep the original error as the cause
 async function fetchData(url: string) {
+  let response: Response
   try {
-    const response = await fetch(url)
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`)
-    }
-
-    return await response.json()
+    response = await fetch(url)
   } catch (error) {
-    console.error('Fetch failed:', error)
-    throw new Error('Failed to fetch data')
+    throw new Error(`Network error fetching ${url}`, { cause: error })
   }
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+  }
+
+  return await response.json()
 }
+
+// FAIL: BAD: Catch-all that replaces the original error (HTTP status included)
+// with a generic one and loses the cause
+//   catch (error) { console.error(error); throw new Error('Failed to fetch data') }
 
 // FAIL: BAD: No error handling
 async function fetchData(url) {
@@ -314,20 +318,28 @@ const CreateMarketSchema = z.object({
 })
 
 export async function POST(request: Request) {
-  const body = await request.json()
-
+  let body: unknown
   try {
-    const validated = CreateMarketSchema.parse(body)
-    // Proceed with validated data
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json({
-        success: false,
-        error: 'Validation failed',
-        details: error.issues
-      }, { status: 400 })
-    }
+    body = await request.json()
+  } catch {
+    // Malformed JSON is a client error, not a 500
+    return NextResponse.json({
+      success: false,
+      error: 'Invalid JSON body'
+    }, { status: 400 })
   }
+
+  const result = CreateMarketSchema.safeParse(body)
+  if (!result.success) {
+    return NextResponse.json({
+      success: false,
+      error: 'Validation failed',
+      details: result.error.issues
+    }, { status: 400 })
+  }
+
+  const validated = result.data
+  // Proceed with validated data
 }
 ```
 

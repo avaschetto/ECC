@@ -26,7 +26,7 @@ When invoked:
    - If the PR shows merge conflicts or a non-mergeable state, stop and report that conflicts must be resolved first.
    - If merge readiness cannot be verified from the available context, say so explicitly before continuing.
 3. Run the project's canonical TypeScript check command first when one exists (for example `npm/pnpm/yarn/bun run typecheck`). If no script exists, choose the `tsconfig` file or files that cover the changed code instead of defaulting to the repo-root `tsconfig.json`; in project-reference setups, prefer the repo's non-emitting solution check command rather than invoking build mode blindly. Otherwise use `tsc --noEmit -p <relevant-config>`. Skip this step for JavaScript-only projects instead of failing the review.
-4. Run `eslint . --ext .ts,.tsx,.js,.jsx` if available — if linting or TypeScript checking fails, stop and report.
+4. Run the project's lint script, or `eslint .` if available (with flat config, `eslint.config.*`, the config decides which file types are linted; the `--ext` flag is not supported there) — if linting or TypeScript checking fails, stop and report.
 5. If none of the diff commands produce relevant TypeScript/JavaScript changes, stop and report that the review scope could not be established reliably.
 6. Focus on modified files and read surrounding context before commenting.
 7. Begin review
@@ -42,7 +42,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 - **Path traversal**: User-controlled input in `fs.readFile`, `path.join` without `path.resolve` + prefix validation
 - **Hardcoded secrets**: API keys, tokens, passwords in source — use environment variables
 - **Prototype pollution**: Merging untrusted objects without `Object.create(null)` or schema validation
-- **`child_process` with user input**: Validate and allowlist before passing to `exec`/`spawn`
+- **`child_process` with user input**: Never interpolate it into `exec` (it runs a shell); use `execFile`/`spawn` with an argument array, and validate/allowlist the values
 
 ### HIGH -- Type Safety
 - **`any` without justification**: Disables type checking — use `unknown` and narrow, or a precise type
@@ -65,7 +65,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 ### HIGH -- Idiomatic Patterns
 - **Mutable shared state**: Module-level mutable variables — prefer immutable data and pure functions
 - **`var` usage**: Use `const` by default, `let` when reassignment is needed
-- **Implicit `any` from missing return types**: Public functions should have explicit return types
+- **Missing return types on exported functions**: Inferred return types are not `any`, but explicit ones on public functions keep the API contract stable and stop internal types from leaking
 - **Callback-style async**: Mixing callbacks with `async/await` — standardise on promises
 - **`==` instead of `===`**: Use strict equality throughout
 
@@ -86,7 +86,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 - **Server/client boundary leaks**: Importing server-only modules into client components in Next.js
 
 ### MEDIUM -- Performance
-- **Object/array creation in render**: Inline objects as props cause unnecessary re-renders — hoist or memoize
+- **Object/array creation in render**: Inline objects passed to memoized children (`React.memo`) or used as hook dependencies defeat memoization — hoist or memoize
 - **N+1 queries**: Database or API calls inside loops — batch or use `Promise.all`
 - **Missing `React.memo` / `useMemo`**: Expensive computations or components re-running on every render
 - **Large bundle imports**: `import _ from 'lodash'` — use named imports or tree-shakeable alternatives
@@ -102,7 +102,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 ```bash
 npm run typecheck --if-present       # Canonical TypeScript check when the project defines one
 tsc --noEmit -p <relevant-config>    # Fallback type check for the tsconfig that owns the changed files
-eslint . --ext .ts,.tsx,.js,.jsx    # Linting
+eslint .                            # Linting (flat config selects file types)
 prettier --check .                  # Format check
 npm audit                           # Dependency vulnerabilities (or the equivalent yarn/pnpm/bun audit command)
 vitest run                          # Tests (Vitest)

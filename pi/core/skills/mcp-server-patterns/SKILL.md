@@ -30,11 +30,15 @@ The Node/TypeScript SDK may expose `tool()` / `resource()` or `registerTool()` /
 
 For local clients, create a stdio transport and pass it to your server’s connect method. The exact API varies by SDK version (e.g. constructor vs factory). See the official MCP documentation or query Context7 for "MCP stdio server" for the current pattern.
 
+With stdio, stdout carries the protocol: write logs to stderr only, or the client sees corrupted messages.
+
 Keep server logic (tools + resources) independent of transport so you can plug in stdio or HTTP in the entrypoint.
 
 ### Remote (Streamable HTTP)
 
 For Cursor, cloud, or other remote clients, use **Streamable HTTP** (single MCP HTTP endpoint per current spec). Support legacy HTTP/SSE only when backward compatibility is required.
+
+HTTP transport security: validate the `Origin` header (protects against DNS rebinding), bind local servers to `127.0.0.1` rather than `0.0.0.0`, and require authentication for anything not strictly local.
 
 ## Examples
 
@@ -51,14 +55,14 @@ import { z } from "zod";
 const server = new McpServer({ name: "my-server", version: "1.0.0" });
 ```
 
-Register tools and resources using the API your SDK version provides: some versions use `server.tool(name, description, schema, handler)` (positional args), others use `server.tool({ name, description, inputSchema }, handler)` or `registerTool()`. Same for resources — include a `uri` in the handler when the API provides it. Check the official MCP docs or Context7 for the current `@modelcontextprotocol/sdk` signatures to avoid copy-paste errors.
+Register tools and resources using the API your SDK version provides: some versions use `server.tool(name, description, schema, handler)` (positional args), others use `registerTool(name, { title, description, inputSchema }, handler)`. Same for resources — include a `uri` in the handler when the API provides it. Check the official MCP docs or Context7 for the current `@modelcontextprotocol/sdk` signatures to avoid copy-paste errors.
 
 Use **Zod** (or the SDK’s preferred schema format) for input validation.
 
 ## Best Practices
 
 - **Schema first**: Define input schemas for every tool; document parameters and return shape.
-- **Errors**: Return structured errors or messages the model can interpret; avoid raw stack traces.
+- **Errors**: Return tool failures as results with `isError: true` and a message the model can act on; reserve protocol errors for malformed requests; avoid raw stack traces.
 - **Idempotency**: Prefer idempotent tools where possible so retries are safe.
 - **Rate and cost**: For tools that call external APIs, consider rate limits and cost; document in the tool description.
 - **Versioning**: Pin SDK version in package.json; check release notes when upgrading.

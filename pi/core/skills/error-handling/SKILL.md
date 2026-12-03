@@ -37,8 +37,9 @@ export class AppError extends Error {
     public readonly code: string,
     public readonly statusCode: number = 500,
     public readonly details?: unknown,
+    options?: { cause?: unknown },
   ) {
-    super(message)
+    super(message, options) // keeps error.cause for logs and debugging
     this.name = this.constructor.name
     // Maintain correct prototype chain in transpiled ES5 JavaScript.
     // Required for `instanceof` checks (e.g., `error instanceof NotFoundError`)
@@ -96,7 +97,8 @@ async function fetchUser(id: string): Promise<Result<User>> {
     if (!user) return err(new NotFoundError('User', id))
     return ok(user)
   } catch (e) {
-    return err(new AppError('Database error', 'DB_ERROR'))
+    // Keep the original error as the cause, or the root failure is lost
+    return err(new AppError('Database error', 'DB_ERROR', 500, undefined, { cause: e }))
   }
 }
 
@@ -269,14 +271,17 @@ var (
 
 // Wrap errors with context — never lose the original
 func (r *UserRepository) FindByID(ctx context.Context, id string) (*User, error) {
-    user, err := r.db.QueryRow(ctx, "SELECT * FROM users WHERE id = $1", id)
-    if errors.Is(err, sql.ErrNoRows) {
+    // database/sql: QueryRowContext returns *sql.Row; the error surfaces from Scan
+    var u User
+    err := r.db.QueryRowContext(ctx, "SELECT id, email, name FROM users WHERE id = $1", id).
+        Scan(&u.ID, &u.Email, &u.Name)
+    if errors.Is(err, sql.ErrNoRows) { // with pgx directly: pgx.ErrNoRows
         return nil, fmt.Errorf("user %s: %w", id, ErrNotFound)
     }
     if err != nil {
         return nil, fmt.Errorf("querying user %s: %w", id, err)
     }
-    return user, nil
+    return &u, nil
 }
 
 // At the handler level, unwrap to determine response
@@ -337,12 +342,20 @@ async function withRetry<T>(
   throw lastError
 }
 
-// Usage: retry transient network errors, not 4xx
-const data = await withRetry(() => fetch('/api/data').then(r => r.json()), {
+// Usage: retry transient network errors and 5xx/429, not other 4xx.
+// fetch() does not reject on HTTP errors, so turn non-OK responses into errors first.
+const data = await withRetry(async () => {
+  const r = await fetch('/api/data', { signal: AbortSignal.timeout(5000) })
+  if (!r.ok) throw new AppError(`Upstream ${r.status}`, 'UPSTREAM_ERROR', r.status)
+  return r.json()
+}, {
   maxAttempts: 3,
-  retryIf: (error) => !(error instanceof AppError && error.statusCode < 500),
+  retryIf: (error) =>
+    !(error instanceof AppError) || error.statusCode >= 500 || error.statusCode === 429,
 })
 ```
+
+Only retry idempotent operations (or ones protected by an idempotency key); retrying a non-idempotent POST can duplicate side effects. Honour `Retry-After` when the server sends it.
 
 ## User-Facing Error Messages
 
@@ -368,6 +381,7 @@ export function getUserMessage(code: string): string {
 Before merging any code that touches error handling:
 
 - [ ] Every `catch` block handles, re-throws, or logs — no silent swallowing
+- [ ] Wrapped errors keep their cause (`{ cause }`, `raise ... from`, `%w`)
 - [ ] API errors follow the standard envelope `{ error: { code, message } }`
 - [ ] User-facing messages contain no stack traces or internal details
 - [ ] Full error context is logged server-side

@@ -85,12 +85,9 @@ class MarketService {
     // Fetch full data
     const markets = await this.marketRepo.findByIds(results.map(r => r.id))
 
-    // Sort by similarity
-    return markets.sort((a, b) => {
-      const scoreA = results.find(r => r.id === a.id)?.score || 0
-      const scoreB = results.find(r => r.id === b.id)?.score || 0
-      return scoreA - scoreB
-    })
+    // Sort by similarity, most similar first (Map lookup avoids O(n^2) finds)
+    const score = new Map(results.map(r => [r.id, r.score]))
+    return markets.sort((a, b) => (score.get(b.id) ?? 0) - (score.get(a.id) ?? 0))
   }
 
   private async vectorSearch(embedding: number[], limit: number) {
@@ -173,17 +170,19 @@ async function createMarketWithPosition(
   marketData: CreateMarketDto,
   positionData: CreatePositionDto
 ) {
-  // Use Supabase transaction
+  // A Postgres function runs atomically: if any statement fails, everything rolls back
   const { data, error } = await supabase.rpc('create_market_with_position', {
     market_data: marketData,
     position_data: positionData
   })
 
-  if (error) throw new Error('Transaction failed')
+  if (error) throw new Error('Transaction failed', { cause: error })
   return data
 }
+```
 
-// SQL function in Supabase
+```sql
+-- SQL function (Supabase / PostgreSQL)
 CREATE OR REPLACE FUNCTION create_market_with_position(
   market_data jsonb,
   position_data jsonb
@@ -191,15 +190,22 @@ CREATE OR REPLACE FUNCTION create_market_with_position(
 RETURNS jsonb
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  new_market_id bigint;
 BEGIN
-  -- Start transaction automatically
-  INSERT INTO markets VALUES (market_data);
-  INSERT INTO positions VALUES (position_data);
-  RETURN jsonb_build_object('success', true);
-EXCEPTION
-  WHEN OTHERS THEN
-    -- Rollback happens automatically
-    RETURN jsonb_build_object('success', false, 'error', SQLERRM);
+  -- The whole function body runs in the caller's transaction
+  INSERT INTO markets (name, status)
+  SELECT name, status FROM jsonb_populate_record(NULL::markets, market_data)
+  RETURNING id INTO new_market_id;
+
+  INSERT INTO positions (market_id, user_id, amount)
+  SELECT new_market_id, user_id, amount
+  FROM jsonb_populate_record(NULL::positions, position_data);
+
+  RETURN jsonb_build_object('market_id', new_market_id);
+  -- No EXCEPTION ... WHEN OTHERS block: catching the error and returning
+  -- {"success": false} would make the RPC "succeed", so the caller's `error`
+  -- stays null and the failure goes unnoticed. Let the error propagate.
 END;
 $$;
 ```
@@ -359,7 +365,12 @@ interface JWTPayload {
 
 export function verifyToken(token: string): JWTPayload {
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET!) as JWTPayload
+    // Pin the algorithm(s) to prevent algorithm-confusion attacks, and check issuer/audience
+    const payload = jwt.verify(token, process.env.JWT_SECRET!, {
+      algorithms: ['HS256'],
+      issuer: 'my-app',
+      audience: 'my-app-api',
+    }) as JWTPayload
     return payload
   } catch (error) {
     throw new ApiError(401, 'Invalid token')
@@ -444,6 +455,8 @@ case review.
 
 ### Simple Queue Pattern
 
+An in-process queue loses queued jobs on restart or deploy, does not work on serverless platforms (the process may freeze after the response), and has no retries. Use it only for best-effort, non-critical work in a long-running process. For anything that must happen, use a durable queue: BullMQ on Redis, `pg-boss`/`graphile-worker` or a `FOR UPDATE SKIP LOCKED` table in PostgreSQL, or the platform's queue service.
+
 ```typescript
 class JobQueue<T> {
   private queue: T[] = []
@@ -453,7 +466,7 @@ class JobQueue<T> {
     this.queue.push(job)
 
     if (!this.processing) {
-      this.process()
+      void this.process() // intentionally not awaited; errors are handled inside
     }
   }
 
@@ -466,6 +479,7 @@ class JobQueue<T> {
       try {
         await this.execute(job)
       } catch (error) {
+        // Log with context; a real queue would retry or dead-letter the job
         console.error('Job failed:', error)
       }
     }

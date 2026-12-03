@@ -111,7 +111,11 @@ Route::middleware('auth:sanctum')->group(function () {
 
 ### Route Model Binding (Scoped)
 
-Use scoped bindings to prevent cross-tenant access.
+Scoped bindings make Laravel check that the child belongs to the parent
+(`{project}` must be one of `{account}`'s projects). They do **not** check that
+the current user may access `{account}`: tenant isolation still needs a policy or
+gate on the parent (`$this->authorize('view', $account)`), otherwise any
+authenticated user can walk other accounts' URLs.
 
 ```php
 Route::scopeBindings()->group(function () {
@@ -123,7 +127,7 @@ Route::scopeBindings()->group(function () {
 
 - Keep prefixes and paths consistent to avoid double nesting (e.g., `conversation` vs `conversations`).
 - Use a single parameter name that matches the bound model (e.g., `{conversation}` for `Conversation`).
-- Prefer scoped bindings when nesting to enforce parent-child relationships.
+- Prefer scoped bindings when nesting to enforce parent-child relationships, and authorize the parent separately.
 
 ```php
 use App\Http\Controllers\Api\ConversationController;
@@ -304,11 +308,16 @@ $projects = Project::ownedBy($user->id)->get();
 ```php
 use Illuminate\Support\Facades\DB;
 
-DB::transaction(function (): void {
+DB::transaction(function () use ($order): void {
     $order->update(['status' => 'paid']);
     $order->items()->update(['paid_at' => now()]);
 });
 ```
+
+PHP closures do not capture outer variables: without `use ($order)` (or an arrow
+function `fn () => ...`) `$order` is undefined inside the closure. Note that
+`$order->items()->update([...])` is a mass update: it fires no model events, so
+observers and event-based cache invalidation do not run for those rows.
 
 ### Migrations
 
@@ -323,6 +332,7 @@ DB::transaction(function (): void {
 ```php
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -331,11 +341,19 @@ return new class extends Migration
     {
         Schema::create('orders', function (Blueprint $table): void {
             $table->id();
-            $table->foreignId('customer_id')->constrained()->cascadeOnDelete();
+            // Orders are accounting records: block deleting a customer that has
+            // orders instead of cascading the delete to them.
+            $table->foreignId('customer_id')->constrained()->restrictOnDelete();
             $table->string('status', 32)->index();
             $table->unsignedInteger('total_cents');
             $table->timestamps();
         });
+
+        // PostgreSQL has no unsigned integers: Laravel creates a plain integer and
+        // the "unsigned" constraint is silently lost. Enforce it explicitly.
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('ALTER TABLE orders ADD CONSTRAINT orders_total_cents_nonneg CHECK (total_cents >= 0)');
+        }
     }
 
     public function down(): void
@@ -406,11 +424,19 @@ return response()->json([
 
 ### Caching
 
-- Cache read-heavy endpoints and expensive queries
-- Invalidate caches on model events (created/updated/deleted)
-- Use tags when caching related data for easy invalidation
+- Cache read-heavy endpoints and expensive queries; include every input that
+  changes the result (user, tenant, locale, filters) in the cache key, or one
+  user's data is served to another
+- Invalidate caches on model events (created/updated/deleted), knowing that mass
+  updates and deletes (`Model::where(...)->update()`, `$relation->update()`) fire
+  no model events: invalidate explicitly after them
+- Use tags when caching related data for easy invalidation; tags are only
+  supported by some drivers (`redis`, `memcached`, `array`): the `file`,
+  `database` and `dynamodb` drivers do not support them
 
 ### Configuration and Environments
 
 - Keep secrets in `.env` and config in `config/*.php`
-- Use per-environment config overrides and `config:cache` in production
+- Use per-environment config overrides and `config:cache` in production. After
+  `config:cache` the `.env` file is no longer loaded: `env()` called outside
+  `config/*.php` returns `null`. Read values through `config()` only.

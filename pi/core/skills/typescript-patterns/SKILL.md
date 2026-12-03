@@ -416,7 +416,22 @@ async function mapWithConcurrency<T, R>(
 
 ### Timeouts and Cancellation
 
-Always thread `AbortSignal` through long-running or outbound work so callers can cancel; pair it with `Promise.race` for hard timeouts where the underlying operation cannot be aborted.
+Always thread `AbortSignal` through long-running or outbound work so callers can cancel, and prefer APIs that accept one: `fetch`, many Node APIs and most HTTP clients stop the underlying work when the signal aborts.
+
+```typescript
+// Real cancellation: the request is aborted, not just abandoned
+const response = await fetch(url, { signal: AbortSignal.timeout(5_000) })
+
+// Combine a caller's signal with a timeout (AbortSignal.any: Node 20.3+, modern browsers)
+export async function loadReport(id: string, signal?: AbortSignal): Promise<Response> {
+  const timeout = AbortSignal.timeout(10_000)
+  return fetch(`${baseUrl}/reports/${encodeURIComponent(id)}`, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  })
+}
+```
+
+When the underlying operation cannot be aborted, a timeout race only stops *waiting*: the work keeps running and its result is discarded. Use it knowingly:
 
 ```typescript
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -475,7 +490,7 @@ export { createUser, findUser, updateUser } from './service'
 
 ### Avoid Barrel Bloat and Circular Imports
 
-Do not create barrels that import everything at module load (they defeat tree-shaking and grow cold-start). Import concrete paths. Circular imports signal a submission boundary that should fold upward; the type that both sides need belongs in a shared module neither imports.
+Do not create barrels that import everything at module load (they defeat tree-shaking and grow cold-start). Import concrete paths. A circular import usually means two modules share a type that belongs to neither: move it into a shared module that both import and that imports neither of them.
 
 ### Split by Dependency Direction
 
@@ -501,7 +516,7 @@ Large codebases benefit from `composite: true` with project references, an `incr
 
 Type-level gymnastics (mapped types, conditional types, template literal types) cost nothing at runtime but can cost a lot of developer clarity. Keep complex type machinery inside boundary modules; do not export type circus acts as the public API.
 
-### Avoid Unnecessary Object Renaming
+### Avoid Needless Copying in Hot Paths
 
 Copying and spreading large nested objects repeatedly has real cost in hot paths. Prefer immutable updates with spread at the point of change, but avoid defensive re-copying of unchanged structures (for example, in render paths or per-message handlers).
 
@@ -524,6 +539,8 @@ expectTypeOf<Result<User, ValidationIssue[]>>().toEqualTypeOf<
 >()
 ```
 
+`expectTypeOf` does **nothing at runtime**: the assertion is checked only by the type checker. A plain `vitest run` passes even when the types are wrong. Put type tests in `*.test-d.ts` files and run them with `vitest --typecheck`, or make sure the files are included in the project's `tsc --noEmit` run. Alternatives: `// @ts-expect-error` lines checked by `tsc`, or `tsd`.
+
 ### Use `satisfies` to Preserve Intent
 
 `satisfies` checks a value against a shape without widening it to that shape — the ideal way to keep literal types while still validating structure.
@@ -540,21 +557,23 @@ const statusByAction = {
 
 ### Essential Commands
 
+Use the project's scripts or locally installed binaries. A bare `npx X` run without a TTY installs a missing package from the registry without asking; `npx tsc` without a local TypeScript even downloads an unrelated package named `tsc`. `--no-install` makes it fail instead.
+
 ```bash
 # Type-check the whole project
-npx tsc --noEmit
+npx --no-install tsc --noEmit
 
 # Watch mode for fast feedback
-npx tsc --noEmit --watch
+npx --no-install tsc --noEmit --watch
 
 # Run tests (Vitest)
-npx vitest run
+npx --no-install vitest run
 
-# Lint with types-aware rules (typescript-eslint)
-npx eslint .
+# Lint with type-aware rules (typescript-eslint)
+npx --no-install eslint .
 
-# Formatting
-npx prettier --write .
+# Formatting: --check reports; --write rewrites files, so limit it to the files in scope
+npx --no-install prettier --check .
 ```
 
 ### Recommended Linter Baseline

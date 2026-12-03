@@ -80,7 +80,7 @@ POST   /api/v1/auth/refresh
 
 # Client Errors
 400 Bad Request           — Validation failure, malformed JSON
-401 Unauthorized          — Missing or invalid authentication
+401 Unauthorized          — Missing or invalid authentication (send WWW-Authenticate)
 403 Forbidden             — Authenticated but not authorized
 404 Not Found             — Resource doesn't exist
 409 Conflict              — Duplicate entry, state conflict
@@ -310,11 +310,11 @@ X-API-Key: sk_live_...
 ### Authorization Patterns
 
 ```typescript
-// Resource-level: check ownership
+// Resource-level: check ownership. Returning 404 (not 403) for objects the
+// caller does not own avoids revealing that the id exists.
 app.get("/api/v1/orders/:id", async (req, res) => {
-  const order = await Order.findById(req.params.id);
+  const order = await Order.findOne({ id: req.params.id, userId: req.user.id });
   if (!order) return res.status(404).json({ error: { code: "not_found" } });
-  if (order.userId !== req.user.id) return res.status(403).json({ error: { code: "forbidden" } });
   return res.json({ data: order });
 });
 
@@ -411,7 +411,16 @@ const createUserSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    // Malformed JSON is a client error, not a 500
+    return NextResponse.json(
+      { error: { code: "invalid_json", message: "Request body is not valid JSON" } },
+      { status: 400 },
+    );
+  }
   const parsed = createUserSchema.safeParse(body);
 
   if (!parsed.success) {
@@ -464,7 +473,7 @@ class UserViewSet(viewsets.ModelViewSet):
             return CreateUserSerializer
         return UserSerializer
 
-    def create(self, request):
+    def create(self, request, *args, **kwargs):
         serializer = CreateUserSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = UserService.create(**serializer.validated_data)

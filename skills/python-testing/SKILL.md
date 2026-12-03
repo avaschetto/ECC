@@ -157,12 +157,14 @@ def test_database_query(database):
 ### Fixture Scopes
 
 ```python
-# Function scope (default) - runs for each test
+# Function scope (default) - runs for each test.
+# Use tmp_path, not a fixed file in the current directory: that collides when
+# tests run in parallel and leaves files behind if the test fails.
 @pytest.fixture
-def temp_file():
-    with open("temp.txt", "w") as f:
+def temp_file(tmp_path):
+    path = tmp_path / "temp.txt"
+    with path.open("w") as f:
         yield f
-    os.remove("temp.txt")
 
 # Module scope - runs once per module
 @pytest.fixture(scope="module")
@@ -283,8 +285,9 @@ def test_add(a, b, expected):
 @pytest.mark.parametrize("input,expected", [
     ("valid@email.com", True),
     ("invalid", False),
-    ("@no-domain.com", False),
-], ids=["valid-email", "missing-at", "missing-domain"])
+    ("@example.com", False),
+    ("user@", False),
+], ids=["valid-email", "missing-at", "missing-local-part", "missing-domain"])
 def test_email_validation(input, expected):
     """Test email validation with readable test IDs."""
     assert is_valid_email(input) is expected
@@ -293,15 +296,25 @@ def test_email_validation(input, expected):
 ### Parametrized Fixtures
 
 ```python
+import os
+
 @pytest.fixture(params=["sqlite", "postgresql", "mysql"])
 def db(request):
-    """Test against multiple database backends."""
+    """Test against multiple database backends.
+
+    The server URLs point at disposable test databases (for example containers
+    started for the test run), never at a shared or production server. Skip the
+    backend when its URL is not configured.
+    """
     if request.param == "sqlite":
-        return Database(":memory:")
-    elif request.param == "postgresql":
-        return Database("postgresql://localhost/test")
-    elif request.param == "mysql":
-        return Database("mysql://localhost/test")
+        database = Database(":memory:")
+    else:
+        url = os.environ.get(f"TEST_{request.param.upper()}_URL")
+        if not url:
+            pytest.skip(f"no disposable {request.param} database configured")
+        database = Database(url)
+    yield database
+    database.close()
 
 def test_database_operations(db):
     """Test runs 3 times, once for each database."""
@@ -319,10 +332,11 @@ def test_database_operations(db):
 def test_slow_operation():
     time.sleep(5)
 
-# Mark integration tests
+# Mark integration tests: they talk to a local test double or a disposable
+# service started for the run, not to a third-party API on the internet.
 @pytest.mark.integration
-def test_api_integration():
-    response = requests.get("https://api.example.com")
+def test_api_integration(local_api_url):
+    response = requests.get(f"{local_api_url}/health")
     assert response.status_code == 200
 
 # Mark unit tests
@@ -379,28 +393,32 @@ def test_with_mock(api_call_mock):
 ### Mocking Return Values
 
 ```python
-@patch("mypackage.Database.connect")
+# autospec=True binds the mock to the real signature: as a method it receives
+# `self`, and calls with wrong arguments fail.
+@patch("mypackage.db.Database.connect", autospec=True)
 def test_database_connection(connect_mock):
-    """Test with mocked database connection."""
+    """Database() connects to its configured host."""
     connect_mock.return_value = MockConnection()
 
-    db = Database()
-    db.connect()
+    db = Database(host="localhost")   # __init__ calls self.connect()
 
-    connect_mock.assert_called_once_with("localhost")
+    connect_mock.assert_called_once_with(db)   # self is the only argument
+    assert db.host == "localhost"
 ```
 
 ### Mocking Exceptions
 
 ```python
-@patch("mypackage.api_call")
+# Patch the name where it is looked up: fetch_status() in mypackage.service
+# calls api_call() and is expected to turn a ConnectionError into "unavailable".
+@patch("mypackage.service.api_call")
 def test_api_error_handling(api_call_mock):
-    """Test error handling with mocked exception."""
+    """The code under test handles the error raised by its dependency."""
     api_call_mock.side_effect = ConnectionError("Network error")
 
-    with pytest.raises(ConnectionError):
-        api_call()
+    result = fetch_status()   # call the code under test, not the mock
 
+    assert result == "unavailable"
     api_call_mock.assert_called_once()
 ```
 
@@ -421,14 +439,17 @@ def test_file_reading(mock_file):
 ### Using Autospec
 
 ```python
-@patch("mypackage.DBConnection", autospec=True)
-def test_autospec(db_mock):
-    """Test with autospec to catch API misuse."""
-    db = db_mock.return_value
-    db.query("SELECT * FROM users")
+from unittest.mock import create_autospec
 
-    # This would fail if DBConnection doesn't have query method
-    db_mock.assert_called_once()
+def test_autospec_catches_api_misuse():
+    """An autospecced mock rejects methods and arguments the real class lacks."""
+    db = create_autospec(DBConnection, instance=True)
+
+    db.query("SELECT 1")                 # exists on DBConnection: allowed
+    with pytest.raises(AttributeError):
+        db.qurey("SELECT 1")             # typo: a plain Mock would accept it silently
+    with pytest.raises(TypeError):
+        db.query()                       # wrong signature
 ```
 
 ### Mock Class Instances
@@ -693,15 +714,28 @@ def test_create_user(client):
 
 ### Testing Database Operations
 
+The test database must be a disposable one (container, throwaway schema, test
+URL from the environment), never a shared or production database. Each test runs
+inside an outer transaction that is rolled back at the end; the session joins it
+through savepoints, so even `session.commit()` inside the test or the code under
+test only releases a savepoint (SQLAlchemy 2.x). With `begin_nested()` alone, the
+first `commit()` commits the real transaction and the data stays in the database.
+
 ```python
+from sqlalchemy.orm import Session
+
 @pytest.fixture
-def db_session():
-    """Create a test database session."""
-    session = Session(bind=engine)
-    session.begin_nested()
-    yield session
-    session.rollback()
-    session.close()
+def db_session(test_engine):           # test_engine: bound to the disposable test DB
+    """Session whose work is always rolled back, even after commit()."""
+    connection = test_engine.connect()
+    outer = connection.begin()
+    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    try:
+        yield session
+    finally:
+        session.close()
+        outer.rollback()
+        connection.close()
 
 def test_create_user(db_session):
     user = User(name="Alice", email="alice@example.com")
