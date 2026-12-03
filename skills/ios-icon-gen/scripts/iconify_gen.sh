@@ -48,6 +48,14 @@ validate_icon_id() {
     fi
 }
 
+# Positive integer without leading zeros (bash arithmetic would read 010 as octal).
+validate_positive_int() {
+    if [[ ! "$2" =~ ^[1-9][0-9]{0,4}$ ]]; then
+        echo "ERROR: $1 must be a positive integer (got '$2')" >&2
+        exit 1
+    fi
+}
+
 validate_color() {
     if [[ ! "$1" =~ ^[0-9A-Fa-f]{6}$ ]]; then
         echo "ERROR: --color must be a 6-digit hex code without # (e.g. 007AFF)" >&2
@@ -98,6 +106,8 @@ search_icons() {
             *) echo "ERROR: unknown option '$1'" >&2; exit 1 ;;
         esac
     done
+
+    validate_positive_int --limit "$LIMIT"
 
     local encoded_query
     encoded_query="$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))" "$query")"
@@ -180,6 +190,7 @@ generate_icon() {
     validate_icon_id "$icon_id"
     validate_asset_name "$asset_name"
     validate_color "$COLOR"
+    validate_positive_int --size "$SIZE"
 
     local collection="${icon_id%%:*}"
     local name="${icon_id#*:}"

@@ -20,17 +20,17 @@ Comprehensive patterns for database access with JetBrains Exposed ORM, including
 
 ## How It Works
 
-Exposed provides two query styles: DSL for direct SQL-like expressions and DAO for entity lifecycle management. HikariCP manages a pool of reusable database connections configured via `HikariConfig`. Flyway runs versioned SQL migration scripts at startup to keep the schema in sync. All database operations run inside transaction blocks for atomicity; from coroutines use `newSuspendedTransaction` **on `Dispatchers.IO`**, because JDBC calls block the thread and, without a context argument, the block runs on the caller's dispatcher. The repository pattern wraps Exposed queries behind an interface so business logic stays decoupled from the data layer; integration tests should run against the same database engine as production (for example PostgreSQL via Testcontainers).
+Exposed provides two query styles: DSL for direct SQL-like expressions and DAO for entity lifecycle management. HikariCP manages a pool of reusable database connections configured via `HikariConfig`. Flyway runs versioned SQL migration scripts at startup to keep the schema in sync. All database operations run inside transaction blocks for atomicity; from coroutines use `suspendTransaction()` inside `withContext(Dispatchers.IO)` (Exposed 1.0 deprecates `newSuspendedTransaction`), because JDBC calls block the thread and the block runs on the caller's dispatcher. The repository pattern wraps Exposed queries behind an interface so business logic stays decoupled from the data layer; integration tests should run against the same database engine as production (for example PostgreSQL via Testcontainers).
 
 A helper for the examples:
 
 ```kotlin
 // JDBC blocks: never run it on Dispatchers.Default or Main
-suspend fun <T> dbQuery(db: Database? = null, block: suspend Transaction.() -> T): T =
-    newSuspendedTransaction(Dispatchers.IO, db) { block() }
+suspend fun <T> dbQuery(db: Database? = null, block: suspend JdbcTransaction.() -> T): T =
+    withContext(Dispatchers.IO) { suspendTransaction(db = db) { block() } }
 ```
 
-The short examples write `newSuspendedTransaction { }` for brevity; in real code use `dbQuery` (or pass `Dispatchers.IO` and the `Database`).
+The short examples write `newSuspendedTransaction { }` for brevity (deprecated since Exposed 1.0); in real code use `dbQuery`.
 
 ## Examples
 
@@ -115,9 +115,10 @@ fun runMigrations(config: DatabaseConfig) {
         .dataSource(config.url, config.username, config.password)
         .locations("classpath:db/migration")
         // baselineOnMigrate(true) on a non-empty database without a history table
-        // marks it as baselined and SKIPS the migrations up to the baseline version:
-        // pointed at the wrong database it silently does nothing. Enable it only
-        // deliberately, once, when adopting Flyway on an existing schema.
+        // marks it as baselined at baselineVersion (V1 by default), SKIPS the
+        // migrations up to it and applies the later ones: pointed at the wrong
+        // database it runs V2+ against a schema they were not written for. Enable
+        // it only deliberately, once, when adopting Flyway on an existing schema.
         .baselineOnMigrate(false)
         .load()
         .migrate()
@@ -476,6 +477,14 @@ suspend fun transferFunds(fromId: UUID, toId: UUID, amount: Long) {
     require(amount > 0) { "amount must be positive" }
     require(fromId != toId) { "same account" }
     dbQuery {
+        // Lock both rows in id order first: otherwise opposite transfers (A->B and
+        // B->A) each lock their debit row, wait for the other's and deadlock (40P01).
+        AccountsTable.selectAll()
+            .where { AccountsTable.id inList listOf(fromId, toId) }
+            .orderBy(AccountsTable.id)
+            .forUpdate()
+            .toList()
+
         // Atomic conditional debit: succeeds only if funds are sufficient
         val debited = AccountsTable.update({
             (AccountsTable.id eq fromId) and (AccountsTable.balance greaterEq amount)
@@ -492,7 +501,7 @@ suspend fun transferFunds(fromId: UUID, toId: UUID, amount: Long) {
 }
 ```
 
-Alternative: `SELECT ... FOR UPDATE` on both rows (Exposed `.forUpdate()`; lock in a fixed order, for example by id, to avoid deadlocks) and then compute. Either way, add a database `CHECK (balance >= 0)` as a last line of defence, record each movement in a ledger table, and make the operation idempotent (a client-supplied transfer id with a unique constraint) so retries do not apply it twice.
+Alternative: with both rows locked as above, read the balances and compute the new values in code. Either way, add a database `CHECK (balance >= 0)` as a last line of defence, record each movement in a ledger table, and make the operation idempotent (a client-supplied transfer id with a unique constraint) so retries do not apply it twice.
 
 ### Transaction Isolation
 
@@ -752,7 +761,7 @@ dependencies {
     implementation("org.flywaydb:flyway-database-postgresql:10.22.0")
 
     // Testing
-    testImplementation("org.testcontainers:postgresql:1.20.4")
+    testImplementation("org.testcontainers:postgresql:1.21.4") // 1.21.4+: older 1.x fail on Docker Engine 29
 }
 ```
 
@@ -761,7 +770,7 @@ dependencies {
 | Pattern | Description |
 |---------|-------------|
 | `object Table : UUIDTable("name")` | Define table with UUID primary key |
-| `newSuspendedTransaction(Dispatchers.IO, db) { }` | Suspend transaction block on the IO dispatcher |
+| `withContext(Dispatchers.IO) { suspendTransaction { } }` | Suspend transaction block on the IO dispatcher |
 | `Table.selectAll().where { }` | Query with conditions |
 | `Table.insertAndGetId { }` | Insert and return generated ID |
 | `Table.update({ condition }) { }` | Update matching rows |
@@ -771,4 +780,4 @@ dependencies {
 | `orderBy` / `limit` / `offset` | Sort and paginate |
 | `count()` / `sum()` / `avg()` | Aggregation functions |
 
-**Remember**: Use the DSL style for simple queries and the DAO style when you need entity lifecycle management. From coroutines, run transactions with `newSuspendedTransaction` on `Dispatchers.IO`, keep a whole unit of work inside one transaction, wrap database operations behind a repository interface, and test against the production database engine.
+**Remember**: Use the DSL style for simple queries and the DAO style when you need entity lifecycle management. From coroutines, run transactions with `suspendTransaction` inside `withContext(Dispatchers.IO)`, keep a whole unit of work inside one transaction, wrap database operations behind a repository interface, and test against the production database engine.

@@ -598,6 +598,8 @@ class ParserTest : FunSpec({
 
 The database here is an in-memory H2 created for the test: never point such fixtures (which drop tables and delete all rows) at a shared or production database. Give each spec its own database name: specs running in parallel against the same `jdbc:h2:mem:test` interfere with each other.
 
+H2 is fine here only because the schema is portable (plain columns, no vendor types or SQL). If production runs PostgreSQL and the schema or queries use its features (`JSONB`, `ON CONFLICT`, locking), test against a real PostgreSQL with Testcontainers and the production migrations, as described in `kotlin-exposed-patterns`.
+
 ```kotlin
 class DatabaseTest : FunSpec({
     lateinit var db: Database

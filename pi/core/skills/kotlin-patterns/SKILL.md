@@ -342,17 +342,20 @@ suspend fun fetchDashboard(userId: String): Dashboard =
 ```kotlin
 // Polling flow. A trailing .catch { emit(emptyList()) } would end polling
 // forever at the first error AND present the failure as "no users":
-// handle errors per iteration and surface them.
+// handle errors per iteration and surface them. Compute the state in the try and
+// emit outside it: catching around emit() would also catch downstream exceptions
+// (exception transparency).
 fun observeUsers(): Flow<UsersState> = flow {
     while (true) {                       // delay() is cancellable, no isActive check needed
-        try {
-            emit(UsersState.Loaded(userRepository.findAll()))
+        val state: UsersState = try {
+            UsersState.Loaded(userRepository.findAll())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logger.error("Error observing users", e)
-            emit(UsersState.Error(e.message))
+            UsersState.Error(e.message)
         }
+        emit(state)
         delay(5.seconds)
     }
 }
@@ -699,7 +702,7 @@ val name = user!!.name
 
 // Bad: Platform type leakage from Java — `String!` is treated as non-null
 // and throws NPE at runtime if Java returns null
-val name = javaUser.getName()          // inferred String! (platform type)
+val javaName = javaUser.getName()      // inferred String! (platform type)
 fun nameLength() = javaUser.getName().length
 
 // Good: declare the nullability at the boundary

@@ -60,7 +60,7 @@ If the project has gdUnit4 or GUT and the user asked for tests to be run, use it
 
 - **Missing type annotations**: Untyped parameters, return types, or members in new code. Match the project's Godot version: typed dictionaries need 4.4+
 - **Unchecked casts**: `as` result used without a `null` check or an `assert`, including `as Array[T]` on collection values
-- **Godot 3 syntax**: `yield`, `onready var`, `export var`, `connect("sig", obj, "method")` (none of these parse in Godot 4). `emit_signal("sig")` still works in 4.x, but `sig.emit()` is preferred because it is checked
+- **Godot 3 syntax**: `yield`, `onready var`, `export var`, `connect("sig", obj, "method")` (none of these compile in Godot 4). `emit_signal("sig")` still works in 4.x, but `sig.emit()` is preferred because it is checked
 - **Wrong callback for the job**: Movement in `_process` instead of `_physics_process`, or physics calls in `_process`
 - **`delta` mistakes**: Missing `delta` on per-frame additions, or multiplying `move_and_slide()` velocity by `delta`
 - **Hard-coded input**: `Input.is_key_pressed(KEY_*)` instead of InputMap actions

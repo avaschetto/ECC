@@ -339,14 +339,22 @@ kotlin {
         commonTest.dependencies { implementation(kotlin("test")) }
     }
 }
+
+// Required by the Android Gradle plugin 8+: every Android library needs a unique namespace
+android {
+    namespace = "com.example.${project.name.replace('-', '.')}"
+    compileSdk = 35
+}
 ```
 
-Apply in modules:
+Apply in modules that need an Android target:
 
 ```kotlin
-// domain/build.gradle.kts
+// data/build.gradle.kts
 plugins { id("kmp-library") }
 ```
+
+Do not apply it to `domain/`, which is pure Kotlin: give it a plugin with only `org.jetbrains.kotlin.multiplatform` and non-Android targets (for example `jvm()` and the iOS targets).
 
 ## Anti-Patterns to Avoid
 

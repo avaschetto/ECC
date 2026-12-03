@@ -456,6 +456,8 @@ class UserServiceTest : FunSpec(), KoinTest {
 }
 ```
 
+## Request Validation
+
 Throw a dedicated exception for validation failures instead of `require()`: `require` throws `IllegalArgumentException`, which library and application bugs also throw, so mapping it to 400 would hide server errors and leak their messages. Ktor also has a `RequestValidation` plugin.
 
 ```kotlin
@@ -491,60 +493,82 @@ fun Application.configureWebSockets() {
     }
 }
 
-fun Route.chatRoutes() {
+// Browsers cannot set an Authorization header on a WebSocket handshake, so
+// authenticate("jwt") around webSocket() would lock them out. An authenticated
+// HTTP call issues a short-lived, single-use ticket; the client opens
+// /chat?ticket=... with it. Authentication does not ride on cookies, so a
+// cross-site page cannot open an authenticated socket (no cross-site WebSocket
+// hijacking) and the Origin header need not be checked: native clients, which
+// usually send none, still connect. If you authenticate the socket with a
+// session cookie instead, browsers attach it to cross-site handshakes and CORS
+// does not apply: then reject any Origin not in an allowlist.
+class WsTicketStore(private val ttl: Duration = 30.seconds) {
+    private data class Entry(val userId: String, val expiresAt: TimeMark)
+    private val tickets = ConcurrentHashMap<String, Entry>()
+    private val random = SecureRandom()
+
+    fun issue(userId: String): String {
+        val ticket = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(ByteArray(32).also(random::nextBytes))
+        tickets[ticket] = Entry(userId, TimeSource.Monotonic.markNow() + ttl)
+        return ticket
+    }
+
+    // remove() makes it single use, even with concurrent handshakes. Query strings
+    // reach access logs: that is why tickets are single use and short-lived.
+    // Purge expired entries periodically (or use Redis with a TTL across instances).
+    fun consume(ticket: String): String? =
+        tickets.remove(ticket)?.takeIf { it.expiresAt.hasNotPassedNow() }?.userId
+}
+
+fun Route.chatRoutes(tickets: WsTicketStore) {
     val connections = Collections.synchronizedSet<Connection>(LinkedHashSet())
 
-    // Browsers send cookies on cross-site WebSocket handshakes and CORS does not
-    // apply: authenticate the socket and check the Origin header (cross-site
-    // WebSocket hijacking).
     authenticate("jwt") {
-        webSocket("/chat") {
-            val origin = call.request.headers[HttpHeaders.Origin]
-            if (origin != "https://example.com") {
-                close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Origin not allowed"))
-                return@webSocket
-            }
+        post("/chat/ticket") {
+            call.respond(mapOf("ticket" to tickets.issue(call.userId())))
+        }
+    }
 
-            val thisConnection = Connection(this)
-            connections += thisConnection
+    webSocket("/chat") {
+        val userId = call.request.queryParameters["ticket"]?.let(tickets::consume)
+        if (userId == null) {
+            close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Invalid or expired ticket"))
+            return@webSocket
+        }
+        val thisConnection = Connection(this, userId)
+        connections += thisConnection
 
-            try {
-                send("Connected! Users online: ${connections.size}")
+        try {
+            send("Connected! Users online: ${connections.size}")
 
-                for (frame in incoming) {
-                    frame as? Frame.Text ?: continue
-                    val text = frame.readText()
-                    val payload = Json.encodeToString(ChatMessage(thisConnection.name, text))
+            for (frame in incoming) {
+                frame as? Frame.Text ?: continue
+                val text = frame.readText()
+                val payload = Json.encodeToString(ChatMessage(thisConnection.name, text))
 
-                    // Snapshot under lock to avoid ConcurrentModificationException
-                    val snapshot = synchronized(connections) { connections.toList() }
-                    snapshot.forEach { conn ->
-                        // One dead or slow peer must not end this sender's loop.
-                        try {
-                            conn.session.send(payload)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            connections -= conn
-                        }
+                // Snapshot under lock to avoid ConcurrentModificationException
+                val snapshot = synchronized(connections) { connections.toList() }
+                snapshot.forEach { conn ->
+                    // One dead or slow peer must not end this sender's loop.
+                    try {
+                        conn.session.send(payload)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        connections -= conn
                     }
                 }
-            } catch (e: ClosedReceiveChannelException) {
-                // normal close
-            } finally {
-                connections -= thisConnection
             }
+        } catch (e: ClosedReceiveChannelException) {
+            // normal close
+        } finally {
+            connections -= thisConnection
         }
     }
 }
 
-data class Connection(val session: DefaultWebSocketSession) {
-    val name: String = "User-${counter.getAndIncrement()}"
-
-    companion object {
-        private val counter = AtomicInteger(0)
-    }
-}
+data class Connection(val session: DefaultWebSocketSession, val name: String)
 ```
 
 ## testApplication Testing

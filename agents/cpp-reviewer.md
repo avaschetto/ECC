@@ -67,8 +67,10 @@ When invoked:
 ## Diagnostic Commands
 
 ```bash
-# Prefer the project's .clang-tidy and compile_commands.json (correct standard and flags)
-clang-tidy -p build src/file.cpp
+# Prefer the project's .clang-tidy and compile_commands.json (correct standard and flags).
+# It exists only if the project was configured with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+# (cmake -B build -S . -DCMAKE_EXPORT_COMPILE_COMMANDS=ON); check before relying on it
+test -f build/compile_commands.json && clang-tidy -p build src/file.cpp
 # Without a compilation database, pick focused modules and the project's standard
 clang-tidy --checks='bugprone-*,cppcoreguidelines-*,modernize-*,performance-*' src/*.cpp -- -std=c++20
 cppcheck --enable=warning,performance,portability --suppress=missingIncludeSystem src/

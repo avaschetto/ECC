@@ -353,6 +353,13 @@ fn service_returns_none_when_not_found() {
 
 ### Executable Documentation
 
+```toml
+# Cargo.toml (used by parse_config below and by the Result tests above)
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+```
+
 ```rust
 /// Adds two numbers together.
 ///
@@ -366,6 +373,34 @@ fn service_returns_none_when_not_found() {
 /// ```
 pub fn add(a: i32, b: i32) -> i32 {
     a + b
+}
+
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+pub struct Config {
+    pub port: u16,
+}
+
+#[derive(Debug)]
+pub enum ConfigError {
+    ParseError(toml::de::Error),
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConfigError::ParseError(e) => write!(f, "invalid config: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl From<toml::de::Error> for ConfigError {
+    fn from(e: toml::de::Error) -> Self {
+        ConfigError::ParseError(e)
+    }
 }
 
 /// Parses a config string.
@@ -386,8 +421,8 @@ pub fn add(a: i32, b: i32) -> i32 {
 ///
 /// assert!(parse_config("}{invalid").is_err());
 /// ```
-pub fn parse_config(input: &str) -> Result<Config, ParseError> {
-    toml::from_str(input).map_err(ParseError::from)
+pub fn parse_config(input: &str) -> Result<Config, ConfigError> {
+    toml::from_str(input).map_err(ConfigError::from)
 }
 ```
 
