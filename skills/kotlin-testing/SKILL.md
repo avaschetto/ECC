@@ -471,7 +471,9 @@ class FlowServiceTest : FunSpec({
 
 ```kotlin
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 
 class DispatcherTest : FunSpec({
     test("uses test dispatcher for controlled execution") {
@@ -598,7 +600,7 @@ class ParserTest : FunSpec({
 
 The database here is an in-memory H2 created for the test: never point such fixtures (which drop tables and delete all rows) at a shared or production database. Give each spec its own database name: specs running in parallel against the same `jdbc:h2:mem:test` interfere with each other.
 
-H2 is fine here only because the schema is portable (plain columns, no vendor types or SQL). If production runs PostgreSQL and the schema or queries use its features (`JSONB`, `ON CONFLICT`, locking), test against a real PostgreSQL with Testcontainers and the production migrations, as described in `kotlin-exposed-patterns`.
+H2 is fine here only assuming a portable table (plain columns, no vendor types such as `JSONB` or vendor SQL). If production runs PostgreSQL and the schema or queries use its features (`JSONB`, `ON CONFLICT`, locking), test against a real PostgreSQL with Testcontainers and the production migrations, as described in `kotlin-exposed-patterns`.
 
 ```kotlin
 class DatabaseTest : FunSpec({

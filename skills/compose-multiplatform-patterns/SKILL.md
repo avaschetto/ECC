@@ -47,6 +47,9 @@ class ItemListViewModel(
     private fun loadItems(query: String) {
         // Cancel the previous request: otherwise a slow older response can
         // arrive last and overwrite the results of the newer query.
+        // The use case must rethrow CancellationException (see suspendRunCatching
+        // in android-clean-architecture): with plain runCatching the cancellation
+        // becomes a failure and overwrites the state set by the new job.
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }

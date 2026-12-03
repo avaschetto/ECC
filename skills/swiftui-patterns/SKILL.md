@@ -82,6 +82,13 @@ struct ItemListView: View {
         }
         .searchable(text: $viewModel.searchText)
         .overlay { if viewModel.isLoading { ProgressView() } }
+        .overlay {
+            if let message = viewModel.errorMessage {
+                ContentUnavailableView("Couldn't load items",
+                                       systemImage: "exclamationmark.triangle",
+                                       description: Text(message))
+            }
+        }
         .task { await viewModel.load() }
     }
 }

@@ -242,8 +242,9 @@ cmake -S . -B build-llvm -DENABLE_COVERAGE=ON -DCMAKE_CXX_COMPILER=clang++
 cmake --build build-llvm -j
 # gtest_discover_tests runs each test case as a separate process from the test's
 # working directory: a single relative file name is overwritten by every test.
-# Use an absolute path with %p (PID) and merge all profiles.
-mkdir -p "$PWD/build-llvm/profiles"
+# Use an absolute path with %p (PID) and merge all profiles; empty the folder
+# first so profiles from an earlier run are not merged in.
+rm -rf "$PWD/build-llvm/profiles" && mkdir -p "$PWD/build-llvm/profiles"
 LLVM_PROFILE_FILE="$PWD/build-llvm/profiles/%p.profraw" ctest --test-dir build-llvm
 llvm-profdata merge -sparse build-llvm/profiles/*.profraw -o build-llvm/default.profdata
 llvm-cov report build-llvm/example_tests -instr-profile=build-llvm/default.profdata

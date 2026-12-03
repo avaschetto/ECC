@@ -31,21 +31,21 @@ You are an expert Kotlin/Gradle build error resolution specialist. Your mission 
 Run these in order:
 
 ```bash
-./gradlew build -x test 2>&1                        # `build` runs the tests too (through `check`)
+./gradlew assemble 2>&1                             # builds without running tests (`build` runs them through `check`)
 ./gradlew detekt 2>&1                               # only if the project configures detekt
 ./gradlew ktlintCheck 2>&1                          # only if the project configures a ktlint plugin
 ./gradlew :<module>:dependencies --configuration runtimeClasspath 2>&1 | head -100
 ```
 
-Do not append `|| echo "not configured"`: it also prints that message when the task exists and fails on violations. Run the tests only when the user wants them, since they may touch real resources. In a multi-module build, the root project usually has no `runtimeClasspath`: query the failing module.
+`build -x test` is not a substitute: it fails when no `test` task exists and does not skip KMP test tasks (`allTests`, `jvmTest`, ...). To also compile the tests without running them, add the module's test compilation task (e.g. `:<module>:compileTestKotlin`, or `compileTestKotlinJvm` in KMP). Do not append `|| echo "not configured"`: it also prints that message when the task exists and fails on violations. Run the tests only when the user wants them, since they may touch real resources. In a multi-module build, the root project usually has no `runtimeClasspath`: query the failing module.
 
 ## Resolution Workflow
 
 ```text
-1. ./gradlew build -x test -> Parse error message
+1. ./gradlew assemble      -> Parse error message
 2. Read affected file      -> Understand context
 3. Apply minimal fix       -> Only what's needed
-4. ./gradlew build -x test -> Verify fix
+4. ./gradlew assemble      -> Verify fix
 5. ./gradlew test          -> Ensure nothing broke (when the user wants tests run)
 ```
 
@@ -71,7 +71,7 @@ Do not append `|| echo "not configured"`: it also prints that message when the t
 ./gradlew :<module>:dependencies --configuration runtimeClasspath
 
 # Force refresh dependencies
-./gradlew build --refresh-dependencies
+./gradlew assemble --refresh-dependencies
 
 # Clean build outputs (the local build cache lives in ~/.gradle/caches/, not in the
 # project's .gradle/; deleting caches is a last resort — ask the user first)
@@ -81,10 +81,10 @@ Do not append `|| echo "not configured"`: it also prints that message when the t
 ./gradlew --version
 
 # Stack traces (prefer over --debug: debug logs can contain repository credentials)
-./gradlew build -x test --stacktrace 2>&1 | tail -50
+./gradlew assemble --stacktrace 2>&1 | tail -50
 
 # Check for dependency conflicts
-./gradlew dependencyInsight --dependency <name> --configuration runtimeClasspath
+./gradlew :<module>:dependencyInsight --dependency <name> --configuration runtimeClasspath
 ```
 
 ## Kotlin Compiler Flags

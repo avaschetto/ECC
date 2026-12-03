@@ -168,7 +168,7 @@ To use `@concurrent`:
 1. Make the function `async` (`@concurrent` applies only to async functions and implies `nonisolated`)
 2. Add `@concurrent` to the function
 3. Make its parameters and result `Sendable` (or `sending`): they cross an isolation boundary
-4. Under MainActor default isolation, mark the containing type (or the member) `nonisolated` so it is not inferred `@MainActor`
+4. Under MainActor default isolation, mark the containing type (or its other members that must stay non-isolated) `nonisolated` so they are not inferred `@MainActor`; the `@concurrent` member itself needs no `nonisolated`
 5. Add `await` at call sites
 
 ## Key Design Decisions

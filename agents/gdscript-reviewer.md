@@ -31,7 +31,8 @@ When invoked:
 godot --headless --path . --check-only --script res://path/to/file.gd
 
 # Boot the project and quit after a few frames to surface load-time errors
-# (executes project code: only when the user asked to run the project)
+# (executes project code: only when the user asked to run the project;
+# `timeout` is GNU coreutils, `gtimeout` on macOS)
 timeout 120 godot --headless --path . --quit-after 5
 
 # Run the project's own headless verification, if one exists (look in tests/)

@@ -70,7 +70,7 @@ xcodebuild -showBuildSettings 2>&1 | grep -E 'SWIFT_VERSION|CODE_SIGN|PRODUCT_BU
 | `missing return in closure expected to return 'X'` | Incomplete closure body | Add explicit return statement |
 | `expression is 'async' but is not marked with 'await'` | Missing `await` | Add `await` keyword |
 | `non-sendable type 'X' passed in implicitly asynchronous call` | Sendable violation | Add `Sendable` conformance or restructure |
-| `actor-isolated property cannot be referenced from non-isolated context` | Actor isolation mismatch | Add `await` and mark caller as `async`; `nonisolated` only for immutable, `Sendable` members (it cannot make mutable actor state accessible) |
+| `actor-isolated property cannot be referenced from non-isolated context` | Actor isolation mismatch | Add `await` and mark caller as `async`; `nonisolated` only for members that do not touch mutable actor state (e.g. immutable `Sendable` properties, `description`, `hash(into:)`) |
 | `reference to captured var 'X' in concurrently-executing code` | Captured mutable state | Use `let` copy before closure or actor |
 | `ambiguous use of 'X'` | Multiple matching declarations | Use fully qualified name or explicit type annotation |
 | `circular reference` | Recursive type or protocol | Break cycle with indirect enum or protocol |
