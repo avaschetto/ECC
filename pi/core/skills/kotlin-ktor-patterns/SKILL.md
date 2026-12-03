@@ -508,6 +508,8 @@ class WsTicketStore(private val ttl: Duration = 30.seconds) {
     private val random = SecureRandom()
 
     fun issue(userId: String): String {
+        // Tickets that are never redeemed would otherwise stay in memory forever
+        tickets.entries.removeIf { it.value.expiresAt.hasPassedNow() }
         val ticket = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(ByteArray(32).also(random::nextBytes))
         tickets[ticket] = Entry(userId, TimeSource.Monotonic.markNow() + ttl)
@@ -516,7 +518,8 @@ class WsTicketStore(private val ttl: Duration = 30.seconds) {
 
     // remove() makes it single use, even with concurrent handshakes. Query strings
     // reach access logs: that is why tickets are single use and short-lived.
-    // Purge expired entries periodically (or use Redis with a TTL across instances).
+    // Across instances use Redis with a TTL (SET ... EX), and consume atomically
+    // with GETDEL so two concurrent handshakes cannot both redeem one ticket.
     fun consume(ticket: String): String? =
         tickets.remove(ticket)?.takeIf { it.expiresAt.hasNotPassedNow() }?.userId
 }
@@ -694,6 +697,8 @@ class AuthenticatedRoutesTest : FunSpec({
 ### application.yaml
 
 ```yaml
+# $VAR reads an environment variable ("$VAR:default" adds a fallback);
+# the ${VAR} form is accepted only from Ktor 3.2
 ktor:
   application:
     modules:
@@ -702,15 +707,15 @@ ktor:
     port: 8080
 
 jwt:
-  secret: ${JWT_SECRET}
+  secret: $JWT_SECRET
   issuer: "https://example.com"
   audience: "https://example.com/api"
   realm: "example"
 
 database:
-  url: ${DATABASE_URL}
-  username: ${DATABASE_USER}
-  password: ${DATABASE_PASSWORD}
+  url: $DATABASE_URL
+  username: $DATABASE_USER
+  password: $DATABASE_PASSWORD
   driver: "org.postgresql.Driver"
   maxPoolSize: 10
 ```

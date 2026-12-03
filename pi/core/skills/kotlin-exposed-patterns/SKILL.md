@@ -479,6 +479,7 @@ suspend fun transferFunds(fromId: UUID, toId: UUID, amount: Long) {
     dbQuery {
         // Lock both rows in id order first: otherwise opposite transfers (A->B and
         // B->A) each lock their debit row, wait for the other's and deadlock (40P01).
+        // Exposed re-runs the whole block on a SQLException (see Transaction Isolation).
         AccountsTable.selectAll()
             .where { AccountsTable.id inList listOf(fromId, toId) }
             .orderBy(AccountsTable.id)
@@ -514,10 +515,12 @@ suspend fun readCommittedQuery(): List<User> =
 suspend fun serializableOperation() {
     newSuspendedTransaction(Dispatchers.IO, transactionIsolation = Connection.TRANSACTION_SERIALIZABLE) {
         // Strictest isolation: the database may abort with a serialization failure
-        // (PostgreSQL SQLSTATE 40001) — the caller must retry the whole transaction
+        // (PostgreSQL SQLSTATE 40001)
     }
 }
 ```
+
+A top-level `suspendTransaction` (or `newSuspendedTransaction`) already retries: on any `SQLException`, including serialization failures (40001) and deadlocks (40P01), it rolls back and re-runs the whole block, up to `maxAttempts` attempts (`DatabaseConfig.defaultMaxAttempts`, 3 by default; set `maxAttempts = 5` inside the block to override it per transaction). Because the block may run more than once, it must have no external side effects (HTTP calls, emails, queue messages): do them after the transaction commits. Retry from the caller only once Exposed has exhausted its attempts and rethrown the exception.
 
 ## Repository Pattern
 

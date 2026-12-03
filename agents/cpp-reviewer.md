@@ -68,12 +68,14 @@ When invoked:
 
 ```bash
 # Prefer the project's .clang-tidy and compile_commands.json (correct standard and flags).
-# It exists only if the project was configured with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-# (cmake -B build -S . -DCMAKE_EXPORT_COMPILE_COMMANDS=ON); check before relying on it
-test -f build/compile_commands.json && clang-tidy -p build src/file.cpp
-# Without a compilation database, pick focused modules and the project's standard
-clang-tidy --checks='bugprone-*,cppcoreguidelines-*,modernize-*,performance-*' src/*.cpp -- -std=c++20
-cppcheck --enable=warning,performance,portability --suppress=missingIncludeSystem src/
+# CMake writes it only with CMAKE_EXPORT_COMPILE_COMMANDS=ON (-D at configure time, set() in
+# CMakeLists.txt, a preset, or the environment variable from CMake 3.17) and only for the
+# Makefile and Ninja generators; Meson writes it by default, Bear captures it for other builds.
+if ! command -v clang-tidy >/dev/null; then echo "clang-tidy not installed"
+# Without a compilation database, pass the project's standard and include paths by hand
+elif [ ! -f build/compile_commands.json ]; then clang-tidy --checks='bugprone-*,cppcoreguidelines-*,modernize-*,performance-*' src/file.cpp -- -std=c++20
+else clang-tidy -p build src/file.cpp; fi
+if command -v cppcheck >/dev/null; then cppcheck --enable=warning,performance,portability --suppress=missingIncludeSystem src/; else echo "cppcheck not installed"; fi
 cmake --build build 2>&1 | head -50
 ```
 

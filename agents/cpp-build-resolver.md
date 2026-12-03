@@ -29,16 +29,17 @@ You are an expert C++ build error resolution specialist. Your mission is to fix 
 ## Diagnostic Commands
 
 ```bash
-# Configure first only if build/ is not configured yet (also writes compile_commands.json)
+# Configure first only if build/ is not configured yet; with a Makefile or Ninja
+# generator this also writes compile_commands.json (other generators ignore the option)
 cmake -B build -S . -DCMAKE_EXPORT_COMPILE_COMMANDS=ON 2>&1 | tail -30
 # Build and read the FIRST error: later errors are often consequences of it
 cmake --build build 2>&1 | head -100
 # Static analysis with the project's compile_commands.json (correct standard and flags).
 # A missing tool is reported as such; a tool that runs shows its errors.
 if ! command -v clang-tidy >/dev/null; then echo "clang-tidy not installed"
-elif [ ! -f build/compile_commands.json ]; then echo "no build/compile_commands.json: reconfigure with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+elif [ ! -f build/compile_commands.json ]; then echo "no build/compile_commands.json: re-run cmake on build/ with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON (Makefile or Ninja generator only)"
 else clang-tidy -p build src/file.cpp; fi
-if command -v cppcheck >/dev/null; then cppcheck --enable=warning,portability src/; else echo "cppcheck not installed"; fi
+if command -v cppcheck >/dev/null; then cppcheck --enable=warning,performance,portability --suppress=missingIncludeSystem src/; else echo "cppcheck not installed"; fi
 ```
 
 ## Resolution Workflow

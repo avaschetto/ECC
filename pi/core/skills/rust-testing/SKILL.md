@@ -180,7 +180,7 @@ use my_crate::{App, Config};
 
 #[test]
 fn full_request_lifecycle() {
-    let config = Config::test_default();
+    let config = Config { port: 0 }; // port 0: the OS picks a free port
     let app = App::new(config);
 
     let response = app.handle_request("/health");
