@@ -1,11 +1,11 @@
 # Module 60 — Narrative / Story
 
-> **Frameworks:** Neumeier trueline · Brand story arc (context → conflict →
+> **Frameworks:** Neumeier onliness statement (*Zag*) · Brand story arc (context → conflict →
 > resolution → invitation) · Hero's journey (brand as guide, client as hero)
 >
 > **Goal:** Crystallise the brand's founding story and its narrative arc — the
 > conflict it was built to resolve, the transformation it delivers, and the
-> invitation it extends to clients. The trueline is the single sentence that
+> invitation it extends to clients. The onliness statement is the single sentence that
 > holds every story the brand tells.
 
 ---
@@ -30,9 +30,9 @@
 
 ## Synthesis
 
-### Trueline draft (Neumeier: "[Brand] is the only [category] that [unique claim].")
+### Onliness statement draft (Neumeier, *Zag*: "[Brand] is the only [category] that [unique claim].")
 
-> ### Alternative truelines (2–3 variations, vary level of abstraction)
+> ### Alternative onliness statements (2–3 variations, vary level of abstraction)
 
 1.
 2.

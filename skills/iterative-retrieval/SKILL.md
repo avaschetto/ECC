@@ -31,7 +31,10 @@ Standard approaches fail:
 
 ## The Solution: Iterative Retrieval
 
-A 4-phase loop that progressively refines context:
+A 4-phase loop that progressively refines context. The code blocks below are
+pseudocode: helpers such as `retrieveFiles`, `scoreRelevance` and
+`identifyGaps` stand for the agent's own search tools and judgement, not a
+library.
 
 ```
 ┌─────────────────────────────────────────────┐
@@ -126,15 +129,17 @@ async function iterativeRetrieve(task, maxCycles = 3) {
     const candidates = await retrieveFiles(query);
     const evaluation = evaluateRelevance(candidates, task);
 
-    // Check if we have sufficient context
+    // Keep high-relevance files from every cycle, not just the latest
     const highRelevance = evaluation.filter(e => e.relevance >= 0.7);
-    if (highRelevance.length >= 3 && !hasCriticalGaps(evaluation)) {
-      return highRelevance;
+    bestContext = mergeContext(bestContext, highRelevance);
+
+    // Check if we have sufficient context
+    if (bestContext.length >= 3 && !hasCriticalGaps(evaluation)) {
+      return bestContext;
     }
 
     // Refine and continue
     query = refineQuery(evaluation, query);
-    bestContext = mergeContext(bestContext, highRelevance);
   }
 
   return bestContext;
@@ -156,7 +161,7 @@ Cycle 1:
 Cycle 2:
   DISPATCH: Search refined terms
   EVALUATE: Found session-manager.ts (0.95), jwt-utils.ts (0.85)
-  REFINE: Sufficient context (2 high-relevance files)
+  REFINE: Sufficient context (4 high-relevance files across both cycles, no open gaps)
 
 Result: auth.ts, tokens.ts, session-manager.ts, jwt-utils.ts
 ```

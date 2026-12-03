@@ -79,6 +79,7 @@ function deposit(uint256 assets) external nonReentrant returns (uint256 shares) 
     uint256 received = token.balanceOf(address(this)) - balBefore;
 
     shares = totalShares == 0 ? received : (received * totalShares) / _totalAssets;
+    require(shares > 0, "Zero shares"); // rounding down to 0 shares would take the deposit for nothing
     _totalAssets += received;
     totalShares += shares;
 }
@@ -95,11 +96,15 @@ uint32[] memory secondsAgos = new uint32[](2);
 secondsAgos[0] = 1800;
 secondsAgos[1] = 0;
 (int56[] memory tickCumulatives,) = IUniswapV3Pool(pool).observe(secondsAgos);
-int24 twapTick = int24(
-    (tickCumulatives[1] - tickCumulatives[0]) / int56(uint56(30 minutes))
-);
+int56 delta = tickCumulatives[1] - tickCumulatives[0];
+int24 twapTick = int24(delta / int56(uint56(30 minutes)));
+// Solidity division truncates toward zero; round toward negative infinity
+// (as Uniswap's OracleLibrary.consult does) or negative ticks are off by one.
+if (delta < 0 && (delta % int56(uint56(30 minutes)) != 0)) twapTick--;
 uint160 sqrtPriceX96 = TickMath.getSqrtRatioAtTick(twapTick);
 ```
+
+`TickMath`, `FullMath` and `OracleLibrary` on the main branch of `@uniswap/v3-core` / `v3-periphery` declare `pragma solidity <0.8.0` (they rely on unchecked overflow). With Solidity 0.8.x use the `0.8` branch of those repositories or another audited port.
 
 ### Slippage protection
 
@@ -121,9 +126,11 @@ function swap(
 ### Safe reserve math
 
 ```solidity
-import {FullMath} from "@uniswap/v3-core/contracts/libraries/FullMath.sol";
+// Full-precision a * b / c; reverts if the result overflows or c == 0.
+// (Uniswap v3-core's FullMath requires Solidity <0.8.0 on its main branch.)
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-uint256 result = FullMath.mulDiv(a, b, c);
+uint256 result = Math.mulDiv(a, b, c);
 ```
 
 For large reserve math, avoid naive `a * b / c` when overflow risk exists.
@@ -131,9 +138,12 @@ For large reserve math, avoid naive `a * b / c` when overflow risk exists.
 ### Admin controls
 
 ```solidity
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 
 contract MyAMM is Ownable2Step {
+    constructor(address initialOwner) Ownable(initialOwner) {} // required by OpenZeppelin v5
+
     function setFee(uint256 fee) external onlyOwner { ... }
     function pause() external onlyOwner { ... }
 }
@@ -161,7 +171,8 @@ Prefer explicit acceptance for ownership transfer and gate every privileged path
 pip install slither-analyzer
 slither . --exclude-dependencies
 
-echidna-test . --contract YourAMM --config echidna.yaml
+# Echidna 2.x installs the binary as `echidna` (`echidna-test` in 1.x)
+echidna . --contract YourAMM --config echidna.yaml
 
 forge test --fuzz-runs 10000
 ```

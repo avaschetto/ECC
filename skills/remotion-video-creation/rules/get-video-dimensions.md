@@ -44,17 +44,18 @@ console.log(dimensions.height); // e.g. 1080
 
 ## Using with local files
 
-For local files, use `FileSource` instead of `UrlSource`:
+For a `File` or `Blob` (file input, drag-and-drop) use `BlobSource` instead of `UrlSource`; Mediabunny has no `FileSource`. In Node.js, for a path on disk, use `FilePathSource`.
 
 ```tsx
-import { Input, ALL_FORMATS, FileSource } from "mediabunny";
+import { Input, ALL_FORMATS, BlobSource } from "mediabunny";
 
 const input = new Input({
   formats: ALL_FORMATS,
-  source: new FileSource(file), // File object from input or drag-drop
+  source: new BlobSource(file), // File object from input or drag-drop
 });
 
 const videoTrack = await input.getPrimaryVideoTrack();
+if (!videoTrack) throw new Error("No video track found");
 const width = videoTrack.displayWidth;
 const height = videoTrack.displayHeight;
 ```

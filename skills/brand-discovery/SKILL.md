@@ -75,7 +75,7 @@ Apply these rules throughout every module:
 | `30_audience-niche.md` | Audience & Niche | Baker "Business of Expertise", ICP |
 | `40_personality-archetype.md` | Personality & Archetype | Mark & Pearson 12 archetypes, J. Aaker 5 dims |
 | `50_voice-tone.md` | Voice & Tone | Brand voice guidelines |
-| `60_narrative-story.md` | Narrative / Story | Neumeier trueline, brand story arc |
+| `60_narrative-story.md` | Narrative / Story | Neumeier onliness statement (*Zag*), brand story arc |
 | `70_founder-tension.md` | Founder Brands vs Studio Brand | Enns "Win Without Pitching" |
 | `90_SYNTHESIS.md` | Master Brandbook | Kapferer prism, Aaker brand system |
 

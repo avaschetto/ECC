@@ -12,7 +12,7 @@ metadata:
 Install @remotion/layout-utils if it is not already installed:
 
 ```bash
-npx remotion add @remotion/layout-utils # If project uses npm
+npx --no-install remotion add @remotion/layout-utils # If project uses npm
 bunx remotion add @remotion/layout-utils # If project uses bun
 yarn remotion add @remotion/layout-utils # If project uses yarn
 pnpm exec remotion add @remotion/layout-utils # If project uses pnpm

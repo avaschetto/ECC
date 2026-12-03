@@ -46,6 +46,8 @@ def sanitize_onchain_data(text: str) -> str:
 
 Do not blindly inject token names, pair labels, webhooks, or social feeds into an execution-capable prompt.
 
+A pattern filter is a tripwire for logging and alerting, not a defense: paraphrases, other languages and encodings pass it. The defense is that model output cannot reach the signer without passing the spend limits, confirmation and signer controls below.
+
 ### Hard spend limits
 
 ```python
@@ -69,24 +71,33 @@ class SpendLimitGuard:
         self._record_spend(usd_amount)
 ```
 
-### Simulate before sending
+Run the check and the record in one database transaction with a row lock, persisted across restarts: otherwise two concurrent calls can both pass the daily check, and an in-memory counter resets on every restart.
+
+### Slippage bound on-chain, simulate before signing, confirm before sending
+
+Simulation alone does not protect a swap from slippage: state changes between the `eth_call` and block inclusion, and a sandwich attacker exploits exactly that gap. The protection is the minimum output encoded in the transaction calldata (`amountOutMin`), enforced by the router on-chain. Simulation is an extra check that catches reverts and obviously wrong results before anything is signed.
 
 ```python
 class SlippageError(Exception):
     pass
 
-async def safe_execute(self, tx: dict, expected_min_out: int | None = None) -> str:
-    sim_result = await self.w3.eth.call(tx)
+async def prepare_swap(self, tx: dict, min_out_in_calldata: int, expected_min_out: int) -> dict:
+    # The bound must be in the transaction itself, not only in this check.
+    if min_out_in_calldata <= 0 or min_out_in_calldata < expected_min_out:
+        raise SlippageError("amountOutMin missing or below policy in calldata")
 
-    if expected_min_out is None:
-        raise ValueError("min_amount_out is required before send")
-
-    actual_out = decode_uint256(sim_result)
+    sim_result = await self.w3.eth.call(tx)  # read-only, nothing is broadcast
+    actual_out = decode_swap_output(sim_result)  # decode with the router's ABI
     if actual_out < expected_min_out:
         raise SlippageError(f"Simulation: {actual_out} < {expected_min_out}")
 
-    signed = self.account.sign_transaction(tx)
-    return await self.w3.eth.send_raw_transaction(signed.raw_transaction)
+    return tx  # unsigned: signing is a separate step
+
+async def submit_after_confirmation(self, tx: dict, confirmation) -> bytes:
+    # A human has approved this exact transaction (chain, destination, asset,
+    # amount, min out), or it falls under an on-chain policy the user configured.
+    confirmation.require_matches(tx)
+    return await self.signer.sign_and_send(tx)  # signer lives outside the agent process
 ```
 
 ### Circuit breaker
@@ -111,18 +122,12 @@ class TradingCircuitBreaker:
 
 ### Wallet isolation
 
-```python
-import os
-from eth_account import Account
+The agent process should not hold a usable private key, whether in code, an environment variable or a file it can read: anything the agent can read, an injected instruction can try to exfiltrate or misuse.
 
-private_key = os.environ.get("TRADING_WALLET_PRIVATE_KEY")
-if not private_key:
-    raise EnvironmentError("TRADING_WALLET_PRIVATE_KEY not set")
-
-account = Account.from_key(private_key)
-```
-
-Use a dedicated hot wallet with only the required session funds. Never point the agent at a primary treasury wallet.
+- Sign outside the agent: a hardware wallet, a cloud KMS/HSM key with a signing policy, a remote signer with rules (for example Clef), or a smart-contract wallet (multisig, or a module with per-transaction and daily limits). The agent submits unsigned transactions; the signer enforces policy and confirmation.
+- Use a dedicated wallet with only the required session funds. Never point the agent at a primary treasury wallet.
+- On exchanges, use API keys without withdrawal permission, restricted to trading and to an IP allowlist.
+- A throwaway key in an environment variable is acceptable only on a local chain or testnet with no real value.
 
 ### MEV and deadline protection
 
@@ -134,14 +139,17 @@ MAX_SLIPPAGE_BPS = {"stable": 10, "volatile": 50}
 deadline = int(time.time()) + 60
 ```
 
+A private RPC hides the transaction from the public mempool; it does not replace `amountOutMin` and a deadline in the calldata.
+
 ## Pre-Deploy Checklist
 
 - External data is sanitized before entering the LLM context
 - Spend limits are enforced independently from model output
-- Transactions are simulated before send
-- `min_amount_out` is mandatory
+- `amountOutMin` and a deadline are in every swap's calldata
+- Transactions are simulated before signing
+- Every real transaction requires explicit human confirmation of the exact action, or runs under an on-chain policy the user configured
 - Circuit breakers halt on drawdown or invalid state
-- Keys come from env or a secret manager, never code or logs
+- The agent process holds no private key; signing happens in an isolated signer
 - Private mempool or protected routing is used when appropriate
 - Slippage and deadlines are set per strategy
 - All agent decisions are audit-logged, not just successful sends

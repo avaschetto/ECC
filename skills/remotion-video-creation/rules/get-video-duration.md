@@ -36,14 +36,14 @@ console.log(duration); // e.g. 10.5 (seconds)
 
 ## Using with local files
 
-For local files, use `FileSource` instead of `UrlSource`:
+For a `File` or `Blob` (file input, drag-and-drop) use `BlobSource` instead of `UrlSource`; Mediabunny has no `FileSource`. In Node.js, for a path on disk, use `FilePathSource`.
 
 ```tsx
-import { Input, ALL_FORMATS, FileSource } from "mediabunny";
+import { Input, ALL_FORMATS, BlobSource } from "mediabunny";
 
 const input = new Input({
   formats: ALL_FORMATS,
-  source: new FileSource(file), // File object from input or drag-drop
+  source: new BlobSource(file), // File object from input or drag-drop
 });
 
 const durationInSeconds = await input.computeDuration();

@@ -27,7 +27,7 @@ Never assume stablecoins use the same decimals everywhere. Query `decimals()` at
 ### Query decimals at runtime
 
 ```python
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from web3 import Web3
 
 ERC20_ABI = [
@@ -45,7 +45,11 @@ def get_token_balance(w3: Web3, token_address: str, wallet: str) -> Decimal:
     )
     decimals = contract.functions.decimals().call()
     raw = contract.functions.balanceOf(Web3.to_checksum_address(wallet)).call()
-    return Decimal(raw) / Decimal(10 ** decimals)
+    # The default Decimal context keeps 28 significant digits; a uint256 has up to 78.
+    # Without a wider context the division silently rounds large balances.
+    with localcontext() as ctx:
+        ctx.prec = 100
+        return Decimal(raw) / (Decimal(10) ** decimals)
 ```
 
 Do not hardcode `1_000_000` because a symbol usually has 6 decimals somewhere else.
@@ -68,18 +72,27 @@ def get_decimals(chain_id: int, token_address: str) -> int:
 ### Handle odd tokens defensively
 
 ```python
+from web3.exceptions import BadFunctionCallOutput, ContractLogicError
+
+# Manually verified decimals for tokens without a usable decimals():
+# {(chain_id, checksum_address): decimals}
+VETTED_DECIMALS: dict[tuple[int, str], int] = {}
+
+class UnknownDecimals(Exception):
+    pass
+
 try:
     decimals = contract.functions.decimals().call()
-except Exception:
-    logging.warning(
-        "decimals() reverted on %s (chain %s), defaulting to 18",
-        token_address,
-        chain_id,
-    )
-    decimals = 18
+except (ContractLogicError, BadFunctionCallOutput) as exc:
+    # Do not guess 18: a wrong guess is exactly the silent orders-of-magnitude
+    # error this skill exists to prevent.
+    override = VETTED_DECIMALS.get((chain_id, Web3.to_checksum_address(token_address)))
+    if override is None:
+        raise UnknownDecimals(f"{token_address} on chain {chain_id}") from exc
+    decimals = override
 ```
 
-Log the fallback and keep it visible. Old or non-standard tokens still exist.
+Catch only the errors that mean "this contract has no `decimals()`": a timeout or RPC error must propagate, not become a default. Old or non-standard tokens still exist; give them a verified entry or exclude them visibly.
 
 ### Normalize to 18-decimal WAD in Solidity
 
@@ -126,6 +139,7 @@ cast call <token_address> "decimals()(uint8)" --rpc-url <rpc>
 
 - Always query `decimals()` at runtime
 - Cache by chain plus token address, not symbol
-- Use `Decimal`, `BigInt`, or equivalent exact math, not float
+- Never default unknown decimals to 18; fail visibly
+- Use `Decimal` with enough precision, `BigInt`, or equivalent exact math, not float
 - Re-query decimals after bridging or wrapper changes
 - Normalize internal accounting consistently before comparison or pricing

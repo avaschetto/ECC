@@ -38,6 +38,7 @@ Useful PubMed field tags:
 - `[ta]`: journal title abbreviation
 - `[mh]`: MeSH term
 - `[majr]`: major MeSH topic
+- `[nm]`: supplementary concept (substance) name, not MeSH descriptors
 - `[pt]`: publication type
 - `[dp]`: date of publication
 - `[la]`: language
@@ -46,7 +47,7 @@ Examples:
 
 ```text
 diabetes mellitus[mh] AND treatment[tiab] AND systematic review[pt] AND 2023:2026[dp]
-(metformin[nm] OR insulin[nm]) AND diabetes mellitus, type 2[mh] AND randomized controlled trial[pt]
+(metformin[tiab] OR insulin[tiab]) AND diabetes mellitus, type 2[mh] AND randomized controlled trial[pt]
 smith ja[au] AND cancer[tiab] AND 2026[dp] AND english[la]
 ```
 
@@ -88,7 +89,7 @@ Availability filters:
 
 ```text
 free full text[sb]
-hasabstract[text]
+hasabstract
 ```
 
 ## E-utilities Workflow
@@ -102,6 +103,10 @@ NCBI E-utilities supports repeatable API workflows:
 
 Use an email and API key for production scripts. Store API keys in environment
 variables, never in committed files or command history.
+
+E-utilities allow at most 3 requests per second per IP without an API key and
+10 per second with one; exceeding this returns errors and can get the IP
+blocked.
 
 ```python
 import os
@@ -136,6 +141,8 @@ print(pmids)
 
 For batches, prefer NCBI history server parameters (`usehistory=y`,
 `WebEnv`, `query_key`) instead of passing very long PMID lists through URLs.
+`esearch` returns at most 10,000 PMIDs per PubMed query; split larger result
+sets, for example by date range.
 
 ## Output Discipline
 
@@ -166,7 +173,7 @@ Example:
 - Are API keys loaded from the environment?
 - Does HTTP code call `raise_for_status()` or otherwise handle non-200
   responses before parsing?
-- Are rate limits respected?
+- Is the request rate within 3/s (no key) or 10/s (with key)?
 
 ## References
 

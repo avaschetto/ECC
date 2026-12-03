@@ -65,7 +65,7 @@
 
 ---
 
-### 4b. Aaker Brand System (from Module 40)
+### 4b. Aaker Brand System (archetype and personality from Module 40; identity perspectives after David Aaker)
 
 > **Primary archetype** (Mark & Pearson):
 >
@@ -96,7 +96,7 @@
 
 ### 6. Narrative assets (from Module 60)
 
-> **Trueline:**
+> **Onliness statement:**
 >
 > **Brand story arc (one paragraph, usable as an About page starting point):**
 

@@ -86,7 +86,11 @@ choices:
 - `gget blat`: locate a sequence against supported genome assemblies.
 - `gget muscle`: run multiple sequence alignment.
 - `gget diamond`: run local sequence alignment against reference sequences.
-- `gget alphafold` and `gget pdb`: inspect protein-structure references.
+- `gget pdb`: fetch structure files or metadata from the RCSB PDB.
+- `gget alphafold`: predicts a structure with a simplified AlphaFold2 run on the
+  local machine; it is not a lookup. It needs `gget setup alphafold` (large
+  downloads, extra dependencies) and is computationally heavy, so confirm before
+  running it.
 - `gget enrichr`, `gget opentargets`, `gget archs4`, `gget bgee`, `gget cbio`,
   and `gget cosmic`: explore enrichment, target, expression, cancer, and disease
   association data.

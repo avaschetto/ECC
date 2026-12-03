@@ -48,7 +48,10 @@ Animate segments using stroke-dashoffset, starting from 12 o'clock.
 const frame = useCurrentFrame();
 const {fps} = useVideoConfig();
 
-const progress = interpolate(frame, [0, 100], [0, 1]);
+const progress = interpolate(frame, [0, 100], [0, 1], {
+  extrapolateLeft: 'clamp',
+  extrapolateRight: 'clamp',
+});
 
 const circumference = 2 * Math.PI * radius;
 const segmentLength = (value / total) * circumference;

@@ -73,9 +73,9 @@ Use the `delay` parameter to delay the animation by a number of frames.
 
 ```tsx
 const entrance = spring({
-  frame: frame - ENTRANCE_DELAY,
+  frame,
   fps,
-  delay: 20,
+  delay: 20, // same as frame: frame - 20; combining both doubles the delay
 });
 ```
 
@@ -85,7 +85,7 @@ A `spring()` has a natural duration based on the physical properties.
 To stretch the animation to a specific duration, use the `durationInFrames` parameter.
 
 ```tsx
-const spring = spring({
+const progress = spring({
   frame,
   fps,
   durationInFrames: 40,

@@ -91,13 +91,20 @@ FFmpeg handles the boring but critical work: splitting, trimming, concatenating,
 ffmpeg -i raw.mp4 -ss 00:12:30 -to 00:15:45 -c copy segment_01.mp4
 ```
 
+With `-c copy` the cut snaps to keyframes, so the start can be off by up to one
+GOP. Re-encode (for example `-c:v libx264 -crf 18 -c:a aac`) when the cut must be
+frame-accurate.
+
 ### Batch cut from edit decision list
 
 ```bash
 #!/bin/bash
 # cuts.txt: start,end,label
+# -nostdin is required: otherwise ffmpeg reads the loop's stdin and swallows
+# the remaining lines of cuts.txt.
+mkdir -p segments
 while IFS=, read -r start end label; do
-  ffmpeg -i raw.mp4 -ss "$start" -to "$end" -c copy "segments/${label}.mp4"
+  ffmpeg -nostdin -i raw.mp4 -ss "$start" -to "$end" -c copy "segments/${label}.mp4"
 done < cuts.txt
 ```
 
@@ -182,7 +189,7 @@ export const VlogComposition: React.FC = () => {
 ### Render output
 
 ```bash
-npx remotion render src/index.ts VlogComposition output.mp4
+npx --no-install remotion render src/index.ts VlogComposition output.mp4
 ```
 
 See the [Remotion docs](https://www.remotion.dev/docs) for detailed patterns and API reference.
@@ -207,8 +214,10 @@ resp = requests.post(
         "text": "Your narration text here",
         "model_id": "eleven_turbo_v2_5",
         "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}
-    }
+    },
+    timeout=120,
 )
+resp.raise_for_status()  # otherwise an error JSON body is written to the .mp3
 with open("voiceover.mp3", "wb") as f:
     f.write(resp.content)
 ```

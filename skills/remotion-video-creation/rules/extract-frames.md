@@ -11,7 +11,7 @@ Use Mediabunny to extract frames from videos at specific timestamps. This is use
 
 ## The `extractFrames()` function
 
-This function can be copy-pasted into any project.
+This function can be copy-pasted into a project. It uses `using` declarations (explicit resource management), which need TypeScript 5.2+ and a runtime or transpiler that supports `Symbol.dispose`/`Symbol.asyncDispose`; otherwise call `dispose()`/`close()` in `finally` blocks.
 
 ```tsx
 import {

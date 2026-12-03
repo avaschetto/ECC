@@ -85,8 +85,10 @@ payload = {
         ]
     },
     "f": ["patent_id", "patent_title", "patent_date"],
-    "s": [{"patent_date": "desc"}],
-    "o": {"per_page": 100, "page": 1},
+    "s": [{"patent_date": "desc"}, {"patent_id": "asc"}],
+    # PatentSearch pages with "size" and "after" (cursor on the sort keys);
+    # "page"/"per_page" belong to the retired legacy PatentsView API.
+    "o": {"size": 100},
 }
 
 response = requests.post(
@@ -98,6 +100,9 @@ response = requests.post(
 response.raise_for_status()
 print(response.json())
 ```
+
+For the next page, send `"after"` with the sort-key values of the last record
+returned. The tie-breaker sort key (`patent_id`) keeps paging deterministic.
 
 Before reusing a query, verify current endpoint names, field paths, request
 parameters, and API-key availability in the live PatentSearch docs.

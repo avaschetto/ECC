@@ -81,7 +81,7 @@ Before writing a utility or adding functionality, mentally run through:
 
 0. Does this already exist in the repo? → `rg` through relevant modules/tests first
 1. Is this a common problem? → Search npm/PyPI
-2. Is there an MCP for this? → Check `~/.claude/settings.json` and search
+2. Is there an MCP for this? → Check the session's tool list and the MCP config (`~/.claude.json`, project `.mcp.json`), then search
 3. Is there a skill for this? → Check `~/.claude/skills/`
 4. Is there a GitHub implementation/template? → Run GitHub code search for maintained OSS before writing net-new code
 
@@ -160,8 +160,9 @@ Result: Zero custom code, battle-tested solution
 ```
 Need: Resilient HTTP client with retries and timeout handling
 Search: npm "http client retry", PyPI "httpx retry"
-Found: got (Node) with retry plugin, httpx (Python) with built-in retry
-Action: ADOPT — use got/httpx directly with retry config
+Found: got (Node) with its built-in `retry` option; httpx (Python) retries only
+       failed connections (`HTTPTransport(retries=N)`), not 5xx/429 responses
+Action: ADOPT got; EXTEND httpx with `tenacity` or a small retry wrapper
 Result: Zero custom code, production-proven libraries
 ```
 

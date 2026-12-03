@@ -50,7 +50,9 @@ relevance. Narrow with `filter=` (comma-separated, all must match):
 Other useful parameters:
 
 - `sort=cited_by_count:desc` (most cited first) or `sort=publication_date:desc`.
-- `per_page=` up to 100; `page=2`, `page=3` for more.
+- `per_page=` up to 200; `page=2`, `page=3` for more. Basic paging stops at
+  10,000 results; beyond that use cursor paging (`cursor=*`, then
+  `meta.next_cursor`).
 - `select=` to return only the fields you need.
 
 ```text
@@ -159,6 +161,7 @@ For each search pass, record:
 - Quoting `abstract_inverted_index` raw instead of rebuilding the text.
 - Treating a missing DOI as a missing work: many books, theses and preprints
   have OpenAlex IDs but no DOI.
+- Paging past 10,000 results with `page=` instead of a cursor.
 - Hard-coding an API key in scripts or notebooks.
 
 ## Review Checklist

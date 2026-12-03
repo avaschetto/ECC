@@ -15,14 +15,14 @@ Use `calculateMetadata` on a `<Composition>` to dynamically set duration, dimens
 
 ## Setting duration based on a video
 
-Use the `getMediaMetadata()` function from the mediabunny/metadata skill to get the video duration:
+There is no `getMediaMetadata()` helper. Use `getVideoDuration()` from [get-video-duration.md](get-video-duration.md) (Mediabunny):
 
 ```tsx
 import {CalculateMetadataFunction} from 'remotion';
-import {getMediaMetadata} from '../get-media-metadata';
+import {getVideoDuration} from './get-video-duration';
 
 const calculateMetadata: CalculateMetadataFunction<Props> = async ({props}) => {
-  const {durationInSeconds} = await getMediaMetadata(props.videoSrc);
+  const durationInSeconds = await getVideoDuration(props.videoSrc);
 
   return {
     durationInFrames: Math.ceil(durationInSeconds * 30),
@@ -32,14 +32,21 @@ const calculateMetadata: CalculateMetadataFunction<Props> = async ({props}) => {
 
 ## Matching dimensions of a video
 
+Combine it with `getVideoDimensions()` from [get-video-dimensions.md](get-video-dimensions.md):
+
 ```tsx
+import {getVideoDimensions} from './get-video-dimensions';
+
 const calculateMetadata: CalculateMetadataFunction<Props> = async ({props}) => {
-  const {durationInSeconds, dimensions} = await getMediaMetadata(props.videoSrc);
+  const [durationInSeconds, dimensions] = await Promise.all([
+    getVideoDuration(props.videoSrc),
+    getVideoDimensions(props.videoSrc),
+  ]);
 
   return {
     durationInFrames: Math.ceil(durationInSeconds * 30),
-    width: dimensions?.width ?? 1920,
-    height: dimensions?.height ?? 1080,
+    width: dimensions.width,
+    height: dimensions.height,
   };
 };
 ```
@@ -48,10 +55,9 @@ const calculateMetadata: CalculateMetadataFunction<Props> = async ({props}) => {
 
 ```tsx
 const calculateMetadata: CalculateMetadataFunction<Props> = async ({props}) => {
-  const metadataPromises = props.videos.map((video) => getMediaMetadata(video.src));
-  const allMetadata = await Promise.all(metadataPromises);
+  const durations = await Promise.all(props.videos.map((video) => getVideoDuration(video.src)));
 
-  const totalDuration = allMetadata.reduce((sum, meta) => sum + meta.durationInSeconds, 0);
+  const totalDuration = durations.reduce((sum, duration) => sum + duration, 0);
 
   return {
     durationInFrames: Math.ceil(totalDuration * 30),

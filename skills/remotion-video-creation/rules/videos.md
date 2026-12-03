@@ -13,7 +13,7 @@ First, the @remotion/media package needs to be installed.
 If it is not, use the following command:
 
 ```bash
-npx remotion add @remotion/media # If project uses npm
+npx --no-install remotion add @remotion/media # If project uses npm
 bunx remotion add @remotion/media # If project uses bun
 yarn remotion add @remotion/media # If project uses yarn
 pnpm exec remotion add @remotion/media # If project uses pnpm
@@ -38,7 +38,7 @@ Remote URLs are also supported:
 
 ## Trimming
 
-Use `trimBefore` and `trimAfter` to remove portions of the video. Values are in seconds.
+Use `trimBefore` and `trimAfter` to remove portions of the video. Values are in frames (multiply seconds by `fps`).
 
 ```tsx
 const { fps } = useVideoConfig();

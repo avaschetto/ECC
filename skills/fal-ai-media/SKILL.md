@@ -227,8 +227,10 @@ resp = requests.post(
         "text": "Your text here",
         "model_id": "eleven_turbo_v2_5",
         "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}
-    }
+    },
+    timeout=120,
 )
+resp.raise_for_status()  # otherwise an error JSON body is written to the .mp3
 with open("output.mp3", "wb") as f:
     f.write(resp.content)
 ```

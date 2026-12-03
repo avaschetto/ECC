@@ -29,7 +29,7 @@
 
 ## Synthesis
 
-### Positioning statement draft (Dunford template)
+### Positioning statement draft (Moore template from *Crossing the Chasm*; fill it with the Dunford components above)
 > For **[target client]** who **[situation / JTBD]**, **[brand name]** is the
 > **[category]** that **[unique value]**. Unlike **[alternatives]**, we
 > **[key differentiator]**.
