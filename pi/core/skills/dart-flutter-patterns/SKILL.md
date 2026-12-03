@@ -493,9 +493,10 @@ parameters are user input; validate them before use.
 
 ```dart
 const apiUrl = String.fromEnvironment('API_URL');
-// fromEnvironment returns '' when --dart-define=API_URL=... was not passed: fail loudly.
+// fromEnvironment returns '' when --dart-define=API_URL=... was not passed: fail loudly
+// (a check, not an assert: asserts are removed from release builds).
 // (A value passed with --dart-define is compiled into the app: never put secrets there.)
-assert(apiUrl.isNotEmpty, 'API_URL not set');
+if (apiUrl.isEmpty) throw StateError('API_URL not set');
 
 final dio = Dio(BaseOptions(
   baseUrl: apiUrl,
@@ -504,8 +505,14 @@ final dio = Dio(BaseOptions(
   headers: {'Content-Type': 'application/json'},
 ));
 
-// QueuedInterceptorsWrapper processes errors one at a time, so parallel 401s
-// trigger one refresh instead of several racing ones.
+// Retries go through a separate Dio without the interceptor below: a request re-sent
+// through the same queued instance from inside onError can stall behind the handler
+// that is waiting for it, and a second 401 cannot start another refresh.
+final retryDio = Dio(dio.options);
+
+// QueuedInterceptorsWrapper runs onError calls one at a time: parallel 401s are queued,
+// not merged. Each one first compares the token it was sent with to the current token;
+// if an earlier 401 has already refreshed it, the request is retried without refreshing.
 dio.interceptors.add(QueuedInterceptorsWrapper(
   onRequest: (options, handler) async {
     final token = await secureStorage.read(key: 'auth_token'); // flutter_secure_storage
@@ -513,20 +520,21 @@ dio.interceptors.add(QueuedInterceptorsWrapper(
     handler.next(options);
   },
   onError: (error, handler) async {
-    // Guard against infinite retry loops: only attempt refresh once per request
-    final isRetry = error.requestOptions.extra['_isRetry'] == true;
-    if (!isRetry && error.response?.statusCode == 401) {
-      final refreshed = await attemptTokenRefresh(); // must not go through this interceptor
-      if (refreshed) {
-        error.requestOptions.extra['_isRetry'] = true;
-        try {
-          return handler.resolve(await dio.fetch(error.requestOptions));
-        } on DioException catch (retryError) {
-          return handler.next(retryError); // never leave the handler uncalled
-        }
-      }
+    if (error.response?.statusCode != 401) return handler.next(error);
+    final options = error.requestOptions;
+
+    var token = await secureStorage.read(key: 'auth_token');
+    if (token == null || options.headers['Authorization'] == 'Bearer $token') {
+      // Token unchanged since this request was sent: refresh it (once per expiry).
+      token = await attemptTokenRefresh(); // new token or null; must not use `dio`
+      if (token == null) return handler.next(error);
     }
-    handler.next(error);
+    options.headers['Authorization'] = 'Bearer $token';
+    try {
+      return handler.resolve(await retryDio.fetch(options)); // retried once
+    } on DioException catch (retryError) {
+      return handler.next(retryError); // never leave the handler uncalled
+    }
   },
 ));
 

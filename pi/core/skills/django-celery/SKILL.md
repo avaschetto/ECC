@@ -512,7 +512,7 @@ def charge_and_fulfill(self, order_id):
 | `CELERY_WORKER_PREFETCH_MULTIPLIER = 1` | Fair distribution of long tasks |
 | Separate queues per priority | `-Q default,high_priority,low_priority` |
 | `CELERY_TASK_SOFT_TIME_LIMIT` set | Graceful timeout before hard kill |
-| Sentry integration | Capture all `task_failure` signals |
+| Sentry integration | `CeleryIntegration`, or a `task_failure` handler if not using it |
 | Flower or other monitor | Visibility into queue depths |
 | Beat runs on single node only | Prevents duplicate scheduled task publication |
 | Periodic-task locking | Prevents overlapping execution when required |

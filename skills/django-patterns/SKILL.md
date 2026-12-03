@@ -529,22 +529,28 @@ class OrderService:
         return order
 
     @staticmethod
-    def process_payment(order_id: int, payment_data: dict) -> bool:
-        """Process payment for order (sketch: adapt to the gateway's idempotency API)."""
+    def process_payment(order_id: int, payment_data: dict) -> str:
+        """Process payment for order (sketch: adapt to the gateway's idempotency API).
+
+        Returns the order status: PAID, PAYMENT_FAILED, or PAYMENT_IN_PROGRESS when
+        another request is already charging this order.
+        """
         # 1. Claim the order atomically so a double click / retry cannot charge twice.
         with transaction.atomic():
             order = Order.objects.select_for_update().get(pk=order_id)
             if order.status != Order.Status.PENDING:
-                return order.status == Order.Status.PAID
+                return order.status
             order.status = Order.Status.PAYMENT_IN_PROGRESS
-            order.save(update_fields=['status'])
+            order.payment_attempts += 1  # counter field on Order, incremented under the lock
+            order.save(update_fields=['status', 'payment_attempts'])
 
-        # 2. External call outside the DB transaction, with a stable idempotency key
-        #    so a retry returns the same charge instead of creating a new one.
+        # 2. External call outside the DB transaction, with an idempotency key that is
+        #    stable for this attempt, so a retry of the same call returns the same charge
+        #    instead of creating a new one.
         payment = PaymentGateway.charge(
             amount=order.total_price,
             token=payment_data['token'],  # never log the token
-            idempotency_key=f'order-{order.pk}',
+            idempotency_key=f'order-{order.pk}-attempt-{order.payment_attempts}',
         )
 
         # 3. Record the outcome; send the email only after the commit.
@@ -556,7 +562,10 @@ class OrderService:
                 transaction.on_commit(lambda: OrderService.send_confirmation_email(order))
         # An order stuck in PAYMENT_IN_PROGRESS (crash between 2 and 3) must be reconciled
         # against the gateway, not charged again blindly.
-        return payment.success
+        # After PAYMENT_FAILED, a new attempt (e.g. a new card) needs the order moved back
+        # to PENDING under select_for_update, only from PAYMENT_FAILED; step 1 then gives it
+        # a new key. Reusing the old key would return the same declined charge.
+        return order.status
 
     @staticmethod
     def send_confirmation_email(order: Order):

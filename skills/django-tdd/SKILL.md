@@ -279,7 +279,7 @@ def test_multiple_products():
 # tests/test_models.py
 import pytest
 from django.core.exceptions import ValidationError
-from tests.factories import UserFactory, ProductFactory
+from tests.factories import CategoryFactory, UserFactory, ProductFactory
 
 class TestUserModel:
     """Test User model."""
@@ -330,7 +330,9 @@ class TestProductModel:
         )
         with pytest.raises(ValidationError) as exc:
             product.full_clean()
-        assert 'price' in exc.value.message_dict
+        # 'price' with a field validator (MinValueValidator(0)); a CheckConstraint alone
+        # (validated by full_clean() since Django 4.1) reports under '__all__'.
+        assert {'price', '__all__'} & exc.value.message_dict.keys()
 
     def test_product_manager_active(self, db):
         """Test active manager method."""
@@ -420,7 +422,7 @@ class TestProductViews:
 import pytest
 from rest_framework.exceptions import ValidationError
 from apps.products.serializers import ProductSerializer
-from tests.factories import ProductFactory
+from tests.factories import CategoryFactory, ProductFactory
 
 class TestProductSerializer:
     """Test ProductSerializer."""

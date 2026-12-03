@@ -529,9 +529,9 @@ REST_FRAMEWORK = {
         'user': '1000/day',
         'upload': '10/hour',  # used by a ScopedRateThrottle with throttle_scope = 'upload'
     },
-    # Behind a reverse proxy set this to the number of trusted proxies. When it is
-    # None, DRF identifies anonymous clients by the raw X-Forwarded-For header,
-    # which any client can forge to bypass anon throttles.
+    # Behind a reverse proxy set this to the number of trusted proxies; 0 if there is
+    # no proxy. When it is None, DRF identifies anonymous clients by the raw
+    # X-Forwarded-For header, which any client can forge to bypass anon throttles.
     'NUM_PROXIES': 1,
 }
 
@@ -620,7 +620,7 @@ DATABASES = {'default': env.db('DATABASE_URL')}
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS')
 ```
 
-```bash
+```dotenv
 # .env (never commit it; add it to .gitignore; values below are placeholders)
 DEBUG=False
 DJANGO_SECRET_KEY=<generated, never reused across environments>
