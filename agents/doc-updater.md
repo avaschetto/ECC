@@ -29,14 +29,15 @@ You are a documentation specialist focused on keeping codemaps and documentation
 ## Analysis Commands
 
 ```bash
-# The codemap generator ships with ECC, not with the project: run it from the
-# project root by absolute path (Node 22.18+ runs .ts files directly)
+# The codemap generator is part of the ECC repository, not of the project: run it
+# from the project root by absolute path (Node 22.18+ runs .ts files directly)
 ECC_ROOT="${CLAUDE_PLUGIN_ROOT:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}"
+[ -f "$ECC_ROOT/scripts/codemaps/generate.ts" ] || { echo "Codemap generator not found in the selected root (set CLAUDE_PLUGIN_ROOT to an ECC repository checkout)" >&2; exit 1; }
 node "$ECC_ROOT/scripts/codemaps/generate.ts"    # Generate codemaps
 npx --no-install madge --image graph.svg src/    # Dependency graph (--image needs Graphviz)
 ```
 
-Use `--no-install` so a tool missing from the project fails instead of being downloaded. `jsdoc2md` (JSDoc) does not parse TypeScript syntax without an extra plugin; for `.ts` sources use TypeDoc if the project already has it, or read the TSDoc comments directly.
+The generator is present only in a checkout of the ECC repository, or in a plugin install that includes it: npm and manifest-based installs do not ship `scripts/codemaps/`. When it is missing, build the codemaps by hand following the Codemap Workflow below. Use `--no-install` so a tool missing from the project fails instead of being downloaded. `jsdoc2md` (JSDoc) does not parse TypeScript syntax without an extra plugin; for `.ts` sources use TypeDoc if the project already has it, or read the TSDoc comments directly.
 
 ## Codemap Workflow
 

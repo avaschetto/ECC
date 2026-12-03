@@ -96,7 +96,7 @@ For each behavior you mine, also extract these metadata fields. If you cannot de
 
 ### Phase 3: Spec Generation
 
-Produce one spec file per module at `openspec/specs/<capability>/spec.md`. **Apart from the `## Purpose` and `## Requirements` sections that OpenSpec requires, the file contains only `### Requirement:` and `### Invariant:` blocks. No type chapters. No "API Contracts" section. No "Business Rules" section.**
+Produce one spec file per module at `openspec/specs/<capability>/spec.md`. **Apart from the `## Purpose` and `## Requirements` sections that OpenSpec requires, the file contains only `### Requirement:` blocks (invariants are written as `### Requirement: Invariant: <name>`). No type chapters. No "API Contracts" section. No "Business Rules" section.**
 
 Write the `description` in the frontmatter to include a summary of the module's scope, not a list of rule types.
 
@@ -148,27 +148,35 @@ Write the `description` in the frontmatter to include a summary of the module's 
 
 ---
 
-### Invariant: [invariant name]
+### Requirement: Invariant: [invariant name]
 <!-- entities: EntityA -->
 <!-- enforced: FileName.methodName() -->
 <!-- verified_by: [optional: TestClass.testMethod()] -->
 
 [What must ALWAYS be true, regardless of triggers. Use SHALL.]
 
+#### Scenario: [invariant name] holds
+- **WHEN** any operation on EntityA completes
+- **THEN** [the condition holds]
+
 > Last verified: YYYY-MM-DD (commit abc1234)
 
 ---
 
-### Invariant: [another invariant name]
+### Requirement: Invariant: [another invariant name]
 <!-- entities: EntityB, EntityC -->
 <!-- enforced: OtherFile.otherMethod() -->
 
-[Description...]
+[Description using SHALL...]
+
+#### Scenario: [name]
+- **WHEN** any operation on EntityB or EntityC completes
+- **THEN** [...]
 ```
 
 ### Format Rules
 
-1. **Only two block types**: `### Requirement:` for triggered behaviors, `### Invariant:` for always-true constraints. Nothing else at the `###` level.
+1. **One block type**: `### Requirement: <name>` for triggered behaviors, `### Requirement: Invariant: <name>` for always-true constraints. Nothing else at the `###` level. OpenSpec reads every `###` under `## Requirements` as a requirement, and archiving splits blocks only on `### Requirement:` headers, so any other `###` header is merged into the block above it and is lost when that requirement is MODIFIED or REMOVED.
 2. **No type chapters**: No "API Contracts", "Business Rules", "State Machines", "Domain Calculations", "Authorization" sections. Type information lives in the Requirement description text and entity metadata.
 3. **`#### Scenario:` uses exactly 4 hashtags** — OpenSpec tooling depends on this depth.
 4. **`<!-- -->` comments are metadata**, not documentation. They MUST be machine-parseable: `<!-- key: value -->`. One key-value per line. The keys `deferred` and `uncertainty` are document-level metadata that carry their payload after the colon: `<!-- deferred: file1.md, file2.md -->`, `<!-- uncertainty: <reason> -->`.
@@ -176,8 +184,8 @@ Write the `description` in the frontmatter to include a summary of the module's 
 6. **`enforced`** uses format `FileName.methodName()` — precise enough for code-explorer to jump to.
 7. **`id`** is the stable anchor that lets agents follow a behavior across renames (OpenSpec's own delta matching uses the `### Requirement:` name). It is derived from `enforced` (the most upstream enforcement point). When `enforced` is available, `id` MUST be set. It does NOT change when the human-readable Requirement name changes. If `enforced` is unknown, `id` is omitted.
 8. **`depends_on` / `triggers`** reference other Requirement names within the SAME spec file only. Do not record cross-module or async event-driven dependencies — those are not statically traceable and belong in cross-capability spec references, not here.
-9. **Every Requirement MUST have at least one Scenario.**
-10. **Invariants do not have Scenarios** — they are not triggered, they are always true. They MAY have a `verified_by` test reference. OpenSpec parses every `###` block under `## Requirements` as a requirement, so `openspec validate` warns about a scenario-less Invariant and `openspec validate --strict` fails on it. If the project validates with `--strict`, give each Invariant one Scenario (WHEN any operation on the entity completes, THEN the condition holds).
+9. **Every Requirement, invariants included, MUST have at least one Scenario.** `openspec validate` reports a requirement without scenarios as an error, with or without `--strict`.
+10. **Invariants are not triggered** — they are always true. State the condition with SHALL and give one Scenario that checks it (WHEN any operation on the entity completes, THEN the condition holds). They MAY have a `verified_by` test reference.
 11. **`Last verified`** blockquote records the timestamp and commit hash of the most recent code-vs-spec check. On first mining, use the current commit.
 12. **`## Purpose` and `## Requirements` are mandatory.** The OpenSpec parser rejects a spec without them (`Spec must have a Purpose section`, `Spec must have a Requirements section`), and `openspec validate` warns when the Purpose is shorter than 50 characters. All `###` blocks go under `## Requirements`.
 
@@ -188,7 +196,7 @@ Write the `description` in the frontmatter to include a summary of the module's 
 | "When user submits order, system creates order record" | "Account balance must always equal sum of transactions" |
 | "When stock is insufficient, return error INSUFFICIENT_STOCK" | "Inventory quantity must never be negative" |
 | "When payment succeeds, activate subscription" | "Order total must equal sum of line item amounts" |
-| Has at least one `#### Scenario:` | Has no Scenarios; MAY have `<!-- verified_by: -->` |
+| Has at least one `#### Scenario:` | Has one `#### Scenario:` checking the condition; MAY have `<!-- verified_by: -->` |
 | Triggered by an action or event | True at all times, regardless of triggers |
 
 ## Guardrails
@@ -217,7 +225,7 @@ Write the `description` in the frontmatter to include a summary of the module's 
 - FAIL: Writing specs for generated code or vendored dependencies
 - FAIL: Guessing at behavior because the code is hard to read — use `<!-- uncertainty: -->`
 - FAIL: Creating Requirements without `entities` or `enforced` metadata — unsearchable spec is dead spec
-- FAIL: Using `###` for anything other than `Requirement:` or `Invariant:` — breaks OpenSpec delta compatibility
+- FAIL: Using `###` for anything other than `Requirement:` (including a bare `### Invariant:`) — breaks OpenSpec validation and delta archiving
 - FAIL: Omitting `## Purpose` or `## Requirements` — the OpenSpec parser rejects the spec
 - FAIL: Reading every file in a large module instead of using sample-and-expand — wastes tokens and hits context limits
 - FAIL: Recording `depends_on` / `triggers` for cross-module or async event-driven relationships — those are not statically traceable
