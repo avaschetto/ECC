@@ -136,6 +136,10 @@ def score_confidence(item: ParsedItem) -> ConfidenceFlag:
         reasons.append("short_text")
         score -= 0.2
 
+    if item.answer and "ABCD".index(item.answer) >= len(item.choices):
+        reasons.append("answer_without_choice")
+        score -= 0.5
+
     return ConfidenceFlag(
         item_id=item.id,
         score=max(0.0, score),
@@ -206,9 +210,14 @@ def validate_with_llm(segment_text: str, client) -> ParsedItem | None:
     if item.answer is not None and "ABCD".index(item.answer) >= len(item.choices):
         return None
     flat = " ".join(segment_text.split())
-    if " ".join(item.text.split())[:20] not in flat:
+    if " ".join(item.text.split()) not in flat:
         return None
-    if not all(" ".join(c.split()) in flat for c in item.choices):
+    # each choice must be a whole choice in the segment (letter marker before,
+    # next marker, "Answer:" or the end after), so a truncated choice is rejected
+    if not all(
+        re.search(rf"\b[A-D]\.\s+{re.escape(' '.join(c.split()))}(?=\s+[A-D]\.\s|\s+Answer:|\s*$)", flat)
+        for c in item.choices
+    ):
         return None
     return item
 ```
