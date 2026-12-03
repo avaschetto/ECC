@@ -1,6 +1,6 @@
 ---
 name: regex-vs-llm-structured-text
-description: Decision framework for parsing structured text (quizzes, forms, invoices, receipts, tables) with a hybrid regex-first pipeline — regex extraction handles 95%+ cheaply, a confidence scorer flags low-confidence items, and an LLM validator fixes only the edge cases. Use when choosing between regex and LLM for text extraction, building a cheap document parser, or optimizing extraction cost and accuracy.
+description: Decision framework for parsing structured text (quizzes, forms, invoices, receipts, tables) with a hybrid regex-first pipeline — regex extraction handles 95%+ cheaply, a confidence scorer flags low-confidence items for review, and an LLM validator handles only the segments the regex could not fully read. Use when choosing between regex and LLM for text extraction, building a cheap document parser, or optimizing extraction cost and accuracy.
 metadata:
   origin: ECC
 ---
@@ -47,7 +47,9 @@ Source Text
     │
     ├── High confidence (≥0.95) → Direct output
     │
-    └── Low confidence (<0.95) → [LLM Validator] → Output
+    ├── Low, segment has choices/answer the regex missed → [LLM Validator] → Output or review
+    │
+    └── Low from the content alone (true/false, short text, no answer) → Manual review
 ```
 
 ## Implementation
@@ -190,8 +192,10 @@ def validate_with_llm(segment_text: str, client) -> ParsedItem | None:
     except (json.JSONDecodeError, KeyError, TypeError, IndexError, AttributeError):
         return None
     # Do not accept malformed output or output not grounded in the segment:
-    # same item number, an answer the segment states, and the opening words of
-    # the text (compared with whitespace normalized; the model may reflow lines).
+    # same item number, an answer the segment states that points to one of the
+    # returned choices, and the opening words of the text and every choice
+    # found in the segment (compared with whitespace normalized; the model may
+    # reflow lines).
     if item.answer not in ("A", "B", "C", "D", None) or not item.text:
         return None
     number = re.match(r"\s*(\d+)\.", segment_text)
@@ -199,14 +203,33 @@ def validate_with_llm(segment_text: str, client) -> ParsedItem | None:
         return None
     if item.answer is not None and not re.search(rf"Answer:\s*{item.answer}\b", segment_text):
         return None
-    if " ".join(item.text.split())[:20] not in " ".join(segment_text.split()):
+    if item.answer is not None and "ABCD".index(item.answer) >= len(item.choices):
+        return None
+    flat = " ".join(segment_text.split())
+    if " ".join(item.text.split())[:20] not in flat:
+        return None
+    if not all(" ".join(c.split()) in flat for c in item.choices):
         return None
     return item
 ```
 
 ### 4. Hybrid Pipeline
 
+A low score alone does not justify a model call. `few_choices` (a true/false
+item), `short_text` (`2+2=?`) and `missing_answer` (no answer line) usually
+describe the source, which the model cannot change. They are worth a call only
+when the segment states choices or an answer the parsed item lacks; `short_text`
+never is. Low-confidence items without missed data go straight to review.
+
 ```python
+ANSWER_LINE = re.compile(r"Answer:\s*[A-D]\b")
+
+def regex_missed_data(item: ParsedItem, seg: str) -> bool:
+    """True when the segment has more choice lines, or an answer, than the item."""
+    return len(CHOICE.findall(seg)) > len(item.choices) or (
+        item.answer is None and ANSWER_LINE.search(seg) is not None
+    )
+
 def process_document(
     content: str,
     *,
@@ -229,10 +252,17 @@ def process_document(
             items.append(item)
             continue
 
-        # Step 3: LLM validation (only for flagged or unmatched segments);
-        # the corrected item must pass the same confidence check
+        # Step 3: LLM validation, only for unmatched segments or segments with
+        # data the regex missed; the model's item must pass the same checks
+        if item is not None and not regex_missed_data(item, seg):
+            needs_review.append(seg)  # low confidence from the content itself
+            continue
         fixed = validate_with_llm(seg, llm_client) if llm_client is not None else None
-        if fixed is not None and score_confidence(fixed).score >= confidence_threshold:
+        if (
+            fixed is not None
+            and not regex_missed_data(fixed, seg)
+            and score_confidence(fixed).score >= confidence_threshold
+        ):
             items.append(fixed)
         else:
             needs_review.append(seg)  # surfaced, never silently dropped
