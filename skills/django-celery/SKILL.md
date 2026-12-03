@@ -41,6 +41,7 @@ app.autodiscover_tasks()  # Discovers tasks.py in each INSTALLED_APP
 
 @app.task(bind=True, ignore_result=True)
 def debug_task(self):
+    # The request repr includes task args/kwargs: never call this with real user data or secrets.
     print(f'Request: {self.request!r}')
 ```
 
@@ -70,6 +71,11 @@ CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 30 * 60        # Hard limit: 30 min
 CELERY_TASK_SOFT_TIME_LIMIT = 25 * 60   # Soft limit: sends SoftTimeLimitExceeded
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1   # Prevent worker hoarding long tasks
+
+# Redis broker only: unacknowledged messages are redelivered after the visibility
+# timeout (default 1 hour). It must exceed the longest ETA/countdown/retry delay and,
+# with acks_late, the longest task runtime, or the same task runs twice.
+CELERY_BROKER_TRANSPORT_OPTIONS = {'visibility_timeout': 2 * 60 * 60}
 
 # Result persistence
 CELERY_RESULT_EXPIRES = 60 * 60 * 24   # Keep results 24 hours
@@ -134,9 +140,10 @@ def send_welcome_email(user_id: int) -> None:
     bind=True,
     name='integrations.sync_to_crm',
     max_retries=5,
-    default_retry_delay=60,       # seconds before first retry
+    # Builtin exceptions only: requests.exceptions.ConnectionError is NOT a subclass of
+    # the builtin ConnectionError - list the client library's own exception classes.
     autoretry_for=(ConnectionError, TimeoutError),
-    retry_backoff=True,           # exponential backoff
+    retry_backoff=True,           # exponential backoff for autoretry: 1s, 2s, 4s, ... (default_retry_delay is not used here)
     retry_backoff_max=600,        # cap at 10 minutes
     retry_jitter=True,            # randomise to avoid thundering herd
 )
@@ -175,6 +182,9 @@ def mark_order_shipped(order_id: int, tracking_number: str) -> None:
 ```
 
 ### Task with Soft Time Limit
+
+Time limits rely on signals: they work with the prefork pool, not with the `threads`/`solo`
+pools or on Windows. Check the pool before relying on them.
 
 ```python
 from celery.exceptions import SoftTimeLimitExceeded
@@ -215,6 +225,8 @@ send_welcome_email.delay(user.pk)
 
 # Schedule in the future
 send_reminder.apply_async(args=[user.pk], countdown=3600)  # 1 hour from now
+# Long ETAs are held in worker memory; on Redis they are redelivered (duplicated) once the
+# visibility timeout passes. For delays of hours/days prefer a beat job that picks due rows.
 send_reminder.apply_async(args=[user.pk], eta=timezone.now() + timedelta(days=1))
 
 # Apply with queue routing
@@ -331,17 +343,20 @@ from celery.signals import task_failure
 
 @task_failure.connect
 def on_task_failure(sender, task_id, exception, args, kwargs, traceback, einfo, **kw):
-    """Log all task failures to Sentry / alerting."""
+    """Report task failures to Sentry / alerting."""
     import sentry_sdk
     with sentry_sdk.new_scope() as scope:
+        # Do NOT attach args/kwargs: they often carry emails, tokens or payment data.
         scope.set_context('celery', {
             'task': sender.name,
             'task_id': task_id,
-            'args': args,
-            'kwargs': kwargs,
         })
         sentry_sdk.capture_exception(exception)
 ```
+
+If the project already uses `sentry_sdk.integrations.celery.CeleryIntegration`, it captures task
+errors itself; this handler would report each failure twice. Check the Sentry `send_default_pii`
+setting and scrub task arguments there too.
 
 Returning after recording a final error makes Celery record `SUCCESS`; persist and
 re-raise instead. Broker dead-letter queues are not Django model error logs.
@@ -409,16 +424,22 @@ worker evidence.
 ### Testing Retries
 
 ```python
-@pytest.mark.django_db
-def test_task_retries_on_connection_error():
+def test_task_raises_retryable_error_on_connection_error():
     with patch('apps.crm.services.CRMClient.sync') as mock_sync:
         mock_sync.side_effect = ConnectionError('timeout')
 
+        # Called directly (not via apply/delay), Task.retry() re-raises the original
+        # exception instead of scheduling a retry, so exactly one attempt is made.
         with pytest.raises(ConnectionError):
-            sync_contact_to_crm.apply(args=[1], throw=True)
+            sync_contact_to_crm(1)
 
-        assert mock_sync.call_count == 1  # First attempt only when eager
+        assert mock_sync.call_count == 1
 ```
+
+Do not assert call counts through eager `apply()`: depending on the Celery version, eager
+retries are re-executed in-process (ignoring countdowns), so the count depends on
+`max_retries` (verify on the Celery docs for the version in use). The retry schedule itself
+belongs in the worker integration suite.
 
 ## Monitoring
 
@@ -428,13 +449,14 @@ celery -A config inspect active
 celery -A config inspect stats
 celery -A config inspect reserved
 
-# Check queue lengths (Redis)
+# Check queue lengths (Redis, default queue name, broker DB 0)
 redis-cli llen celery
-
-# Flower: web-based real-time monitor
-pip install flower
-celery -A config flower --port=5555
 ```
+
+Flower (web monitor) can also revoke/terminate tasks and shut down workers. Never expose it
+unauthenticated: bind it to localhost and enable authentication, e.g.
+`celery -A config flower --address=127.0.0.1 --port=5555 --basic-auth=...` with the credential
+read from the environment, not typed on the command line or committed.
 
 ## Anti-Patterns
 
@@ -452,7 +474,12 @@ def charge_and_fulfill(order_id):
     order.charge()     # May charge twice if task retries!
     order.fulfill()
 
-# GOOD: Claim ownership before external I/O, then finalize only as that owner
+# GOOD (sketch): Claim ownership before external I/O, then finalize only as that owner.
+# claim_or_resume_charge() / record_charge() are application methods you must define:
+# the claim must be atomic and recoverable (owner + expiry), and the provider-side
+# idempotency key is what actually prevents a double charge. Provider keys expire
+# (check the provider's window), so long-delayed retries also need reconciliation
+# against the provider before charging again.
 from django.db import transaction
 from apps.payments.gateway import gateway
 

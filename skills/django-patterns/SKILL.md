@@ -57,6 +57,10 @@ myproject/
 # config/settings/base.py
 from pathlib import Path
 
+import environ  # django-environ; any env reader works, but never hard-code secrets
+
+env = environ.Env()
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 SECRET_KEY = env('DJANGO_SECRET_KEY')
@@ -124,11 +128,17 @@ from .base import *
 DEBUG = False
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS')
 SECURE_SSL_REDIRECT = True
+# Behind a TLS-terminating proxy, Django sees plain HTTP and SECURE_SSL_REDIRECT loops.
+# Set this ONLY if the proxy always overwrites X-Forwarded-Proto (clients can forge it otherwise):
+# SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
-SECURE_HSTS_SECONDS = 31536000
+# HSTS is cached by browsers for its whole duration: start low (e.g. 3600), raise it once
+# every subdomain serves HTTPS, and add PRELOAD only deliberately (removal from the
+# browser preload lists is slow).
+SECURE_HSTS_SECONDS = 3600
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-SECURE_HSTS_PRELOAD = True
+SECURE_HSTS_PRELOAD = False
 
 # Logging
 LOGGING = {
@@ -158,8 +168,11 @@ LOGGING = {
 ```python
 from django.db import models
 from django.contrib.auth.models import AbstractUser
-from django.core.validators import MinValueValidator, MaxValueValidator
+from django.core.validators import MinValueValidator
+from django.utils.text import slugify
 
+# Set AUTH_USER_MODEL = 'users.User' BEFORE the first migration: switching to a custom
+# user model on an existing database is a manual, risky migration.
 class User(AbstractUser):
     """Custom user model extending AbstractUser."""
     email = models.EmailField(unique=True)
@@ -206,13 +219,15 @@ class Product(models.Model):
         db_table = 'products'
         ordering = ['-created_at']
         indexes = [
-            models.Index(fields=['slug']),
+            # slug needs no extra index: unique=True already creates one
             models.Index(fields=['-created_at']),
             models.Index(fields=['category', 'is_active']),
         ]
         constraints = [
+            # Django 5.1+: `condition=`; `check=` was deprecated in 5.1 and removed in 6.0.
+            # On Django 4.2/5.0 use `check=` instead.
             models.CheckConstraint(
-                check=models.Q(price__gte=0),
+                condition=models.Q(price__gte=0),
                 name='price_non_negative'
             )
         ]
@@ -221,6 +236,8 @@ class Product(models.Model):
         return self.name
 
     def save(self, *args, **kwargs):
+        # Two products with the same name collide on the unique slug (IntegrityError):
+        # add a suffix or let the caller pass a slug. bulk_create() skips save() entirely.
         if not self.slug:
             self.slug = slugify(self.name)
         super().save(*args, **kwargs)
@@ -279,10 +296,11 @@ class ProductManager(models.Manager):
         except self.model.DoesNotExist:
             return None
 
-    def create_with_tags(self, name, price, tag_names):
-        """Create product with associated tags."""
-        product = self.create(name=name, price=price)
-        tags = [Tag.objects.get_or_create(name=name)[0] for name in tag_names]
+    @transaction.atomic  # from django.db import transaction
+    def create_with_tags(self, name, price, category, tag_names):
+        """Create product with associated tags (all or nothing)."""
+        product = self.create(name=name, price=price, category=category)
+        tags = [Tag.objects.get_or_create(name=tag_name)[0] for tag_name in tag_names]
         product.tags.set(tags)
         return product
 
@@ -290,10 +308,11 @@ class ProductManager(models.Manager):
         """Bulk update stock for multiple products."""
         return self.filter(id__in=product_ids).update(stock=quantity)
 
-# In model
+# In model. Keep the name `objects`: if a model declares only `custom = ProductManager()`,
+# `Product.objects` no longer exists. To combine manager methods with the QuerySet above:
 class Product(models.Model):
     # ... fields ...
-    custom = ProductManager()
+    objects = ProductManager.from_queryset(ProductQuerySet)()
 ```
 
 ## Django REST Framework Patterns
@@ -301,6 +320,8 @@ class Product(models.Model):
 ### Serializer Patterns
 
 ```python
+from decimal import Decimal
+
 from rest_framework import serializers
 from django.contrib.auth.password_validation import validate_password
 from .models import Product, User
@@ -323,8 +344,9 @@ class ProductSerializer(serializers.ModelSerializer):
 
     def get_discount_price(self, obj):
         """Calculate discount price if applicable."""
+        # Stay in Decimal: Decimal * float raises TypeError.
         if hasattr(obj, 'discount') and obj.discount:
-            return obj.price * (1 - obj.discount.percent / 100)
+            return obj.price * (1 - Decimal(obj.discount.percent) / 100)
         return obj.price
 
     def validate_price(self, value):
@@ -374,11 +396,8 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         """Create user with hashed password."""
         validated_data.pop('password_confirm')
-        password = validated_data.pop('password')
-        user = User.objects.create(**validated_data)
-        user.set_password(password)
-        user.save()
-        return user
+        # create_user() hashes the password; never store it with plain create().
+        return User.objects.create_user(**validated_data)
 ```
 
 ### ViewSet Patterns
@@ -396,7 +415,7 @@ from .filters import ProductFilter
 from .services import ProductService
 
 class ProductViewSet(viewsets.ModelViewSet):
-    """ViewSet for Product model."""
+    """ViewSet for Product model (assumes Product also has created_by and is_featured fields)."""
 
     queryset = Product.objects.select_related('category').prefetch_related('tags')
     permission_classes = [IsAuthenticated, IsOwnerOrReadOnly]
@@ -443,31 +462,35 @@ class ProductViewSet(viewsets.ModelViewSet):
 ### Custom Actions
 
 ```python
+from django.db.models import F
+from django.shortcuts import get_object_or_404
+from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+class AddToCartSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1, max_value=100, default=1)
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def add_to_cart(request):
-    """Add product to user cart."""
-    product_id = request.data.get('product_id')
-    quantity = request.data.get('quantity', 1)
-
-    try:
-        product = Product.objects.get(id=product_id)
-    except Product.DoesNotExist:
-        return Response(
-            {'error': 'Product not found'},
-            status=status.HTTP_404_NOT_FOUND
-        )
+    """Add product to user cart. Input is validated: never trust raw request.data."""
+    payload = AddToCartSerializer(data=request.data)
+    payload.is_valid(raise_exception=True)
+    product = get_object_or_404(Product.objects.active(), id=payload.validated_data['product_id'])
 
     cart, _ = Cart.objects.get_or_create(user=request.user)
-    CartItem.objects.create(
-        cart=cart,
-        product=product,
-        quantity=quantity
+    # Needs a unique (cart, product) constraint so repeated calls update one row.
+    item, created = CartItem.objects.get_or_create(
+        cart=cart, product=product,
+        defaults={'quantity': payload.validated_data['quantity']},
     )
+    if not created:
+        CartItem.objects.filter(pk=item.pk).update(
+            quantity=F('quantity') + payload.validated_data['quantity']
+        )
 
     return Response({'message': 'Added to cart'}, status=status.HTTP_201_CREATED)
 ```
@@ -506,22 +529,34 @@ class OrderService:
         return order
 
     @staticmethod
-    def process_payment(order: Order, payment_data: dict) -> bool:
-        """Process payment for order."""
-        # Integration with payment gateway
+    def process_payment(order_id: int, payment_data: dict) -> bool:
+        """Process payment for order (sketch: adapt to the gateway's idempotency API)."""
+        # 1. Claim the order atomically so a double click / retry cannot charge twice.
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=order_id)
+            if order.status != Order.Status.PENDING:
+                return order.status == Order.Status.PAID
+            order.status = Order.Status.PAYMENT_IN_PROGRESS
+            order.save(update_fields=['status'])
+
+        # 2. External call outside the DB transaction, with a stable idempotency key
+        #    so a retry returns the same charge instead of creating a new one.
         payment = PaymentGateway.charge(
             amount=order.total_price,
-            token=payment_data['token']
+            token=payment_data['token'],  # never log the token
+            idempotency_key=f'order-{order.pk}',
         )
 
-        if payment.success:
-            order.status = Order.Status.PAID
-            order.save()
-            # Send confirmation email
-            OrderService.send_confirmation_email(order)
-            return True
-
-        return False
+        # 3. Record the outcome; send the email only after the commit.
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=order_id)
+            order.status = Order.Status.PAID if payment.success else Order.Status.PAYMENT_FAILED
+            order.save(update_fields=['status'])
+            if payment.success:
+                transaction.on_commit(lambda: OrderService.send_confirmation_email(order))
+        # An order stuck in PAYMENT_IN_PROGRESS (crash between 2 and 3) must be reconciled
+        # against the gateway, not charged again blindly.
+        return payment.success
 
     @staticmethod
     def send_confirmation_email(order: Order):
@@ -533,6 +568,10 @@ class OrderService:
 ## Caching Strategies
 
 ### View-Level Caching
+
+Only for public pages with no per-user content. `cache_page` keys on URL and `Vary`
+headers: a page that shows user data, messages or a CSRF token without a correct
+`Vary: Cookie` can be served to another visitor.
 
 ```python
 from django.views.decorators.cache import cache_page
@@ -550,7 +589,12 @@ class ProductListView(generic.ListView):
 ```django
 {% load cache %}
 {% cache 500 sidebar %}
-    ... expensive sidebar content ...
+    ... expensive sidebar content (same for every visitor) ...
+{% endcache %}
+
+{# Per-user fragment: add the user as a vary-on argument #}
+{% cache 500 user_sidebar request.user.pk %}
+    ...
 {% endcache %}
 ```
 
@@ -603,15 +647,14 @@ from .models import Profile
 User = get_user_model()
 
 @receiver(post_save, sender=User)
-def create_user_profile(sender, instance, created, **kwargs):
-    """Create profile when user is created."""
-    if created:
-        Profile.objects.create(user=instance)
+def create_user_profile(sender, instance, created, raw=False, **kwargs):
+    """Create profile when user is created (skip fixture loading)."""
+    if created and not raw:
+        Profile.objects.get_or_create(user=instance)
 
-@receiver(post_save, sender=User)
-def save_user_profile(sender, instance, **kwargs):
-    """Save profile when user is saved."""
-    instance.profile.save()
+# Avoid a second receiver that calls instance.profile.save() on every user save:
+# it raises RelatedObjectDoesNotExist for users without a profile and adds a write
+# to every save. Signals also do not fire on QuerySet.update() or bulk_create().
 
 # apps/users/apps.py
 from django.apps import AppConfig
@@ -631,31 +674,40 @@ class UsersConfig(AppConfig):
 
 ```python
 # middleware/active_user_middleware.py
+# Must be listed AFTER AuthenticationMiddleware (request.user is set there).
+import logging
 import time
-from django.utils.deprecation import MiddlewareMixin
+from datetime import timedelta
 
-class ActiveUserMiddleware(MiddlewareMixin):
-    """Middleware to track active users."""
+from django.utils import timezone
 
-    def process_request(self, request):
-        """Process incoming request."""
-        if request.user.is_authenticated:
-            # Update last active time
-            request.user.last_active = timezone.now()
-            request.user.save(update_fields=['last_active'])
+logger = logging.getLogger(__name__)
 
-class RequestLoggingMiddleware(MiddlewareMixin):
-    """Middleware for logging requests."""
+class ActiveUserMiddleware:
+    """Track active users, writing at most once every 5 minutes per user."""
 
-    def process_request(self, request):
-        """Log request start time."""
-        request.start_time = time.time()
+    def __init__(self, get_response):
+        self.get_response = get_response
 
-    def process_response(self, request, response):
-        """Log request duration."""
-        if hasattr(request, 'start_time'):
-            duration = time.time() - request.start_time
-            logger.info(f'{request.method} {request.path} - {response.status_code} - {duration:.3f}s')
+    def __call__(self, request):
+        user = getattr(request, 'user', None)
+        if user is not None and user.is_authenticated:
+            now = timezone.now()
+            if user.last_active is None or now - user.last_active > timedelta(minutes=5):
+                type(user).objects.filter(pk=user.pk).update(last_active=now)
+        return self.get_response(request)
+
+class RequestLoggingMiddleware:
+    """Log method, path (no query string: it may carry tokens), status and duration."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        start = time.monotonic()
+        response = self.get_response(request)
+        logger.info('%s %s - %s - %.3fs', request.method, request.path,
+                    response.status_code, time.monotonic() - start)
         return response
 ```
 
@@ -683,38 +735,48 @@ for product in products:
 
 ### Database Indexing
 
+Index what the queries filter and sort on; each index costs writes and space, and a
+column with both `db_index=True` and an `Index(fields=[...])` gets two identical indexes.
+ForeignKey columns are indexed automatically.
+
 ```python
 class Product(models.Model):
     name = models.CharField(max_length=200, db_index=True)
-    slug = models.SlugField(unique=True)
+    slug = models.SlugField(unique=True)          # unique implies an index
     category = models.ForeignKey('Category', on_delete=models.CASCADE)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         indexes = [
-            models.Index(fields=['name']),
             models.Index(fields=['-created_at']),
             models.Index(fields=['category', 'created_at']),
         ]
 ```
 
+On large live tables, add indexes with a concurrent migration (see `database-migrations`).
+
 ### Bulk Operations
 
 ```python
-# Bulk create
+# Bulk create: save() and signals do NOT run, so fill every required/unique field
+# yourself (here slug and category). Use batch_size for large lists.
 Product.objects.bulk_create([
-    Product(name=f'Product {i}', price=10.00)
+    Product(name=f'Product {i}', slug=f'product-{i}', price=Decimal('10.00'), category=category)
     for i in range(1000)
-])
+], batch_size=500)
 
-# Bulk update
-products = Product.objects.all()[:100]
+# Bulk update (also skips save() and signals)
+products = list(Product.objects.order_by('pk')[:100])
 for product in products:
     product.is_active = True
 Product.objects.bulk_update(products, ['is_active'])
 
-# Bulk delete
-Product.objects.filter(stock=0).delete()
+# Bulk delete: destructive and cascades along on_delete=CASCADE relations.
+# Count first, run inside a transaction, and never against production data without
+# authorization and a backup.
+qs = Product.objects.filter(stock=0)
+print(qs.count())
+# qs.delete()
 ```
 
 ## Quick Reference

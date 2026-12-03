@@ -34,7 +34,7 @@ Comprehensive, library-agnostic checklist for reviewing Flutter/Dart application
 - [ ] **Unused `async`**: Functions marked `async` that never `await` — unnecessary overhead
 - [ ] **`late` overuse**: `late` used where nullable or constructor initialization would be safer; defers errors to runtime
 - [ ] **String concatenation in loops**: Use `StringBuffer` instead of `+` for iterative string building
-- [ ] **Mutable state in `const` contexts**: Fields in `const` constructor classes should not be mutable
+- [ ] **Mutable state behind `final`**: a `const`/immutable class whose `final` fields hold mutable `List`/`Map` objects can still be mutated through them
 - [ ] **Ignoring `Future` return values**: Use `await` or explicitly call `unawaited()` to signal intent
 - [ ] **`var` where `final` works**: Prefer `final` for locals and `const` for compile-time constants
 - [ ] **Relative imports**: Use `package:` imports for consistency
@@ -62,7 +62,7 @@ Comprehensive, library-agnostic checklist for reviewing Flutter/Dart application
 ### Key usage:
 - [ ] `ValueKey` used in lists/grids to preserve state across reorders
 - [ ] `GlobalKey` used sparingly — only when accessing state across the tree is truly needed
-- [ ] `UniqueKey` avoided in `build()` — it forces rebuild every frame
+- [ ] `UniqueKey` not created in `build()` — a new key on every build discards the element and its `State` each time
 - [ ] `ObjectKey` used when identity is based on a data object rather than a single value
 
 ### Theming & design system:
@@ -120,9 +120,11 @@ class UserState {
 }
 
 // GOOD (immutable approach) — sealed types make impossible states unrepresentable
-sealed class UserState {}
-class UserInitial extends UserState {}
-class UserLoading extends UserState {}
+sealed class UserState {
+  const UserState(); // needed by the const subclass constructors below
+}
+class UserInitial extends UserState { const UserInitial(); }
+class UserLoading extends UserState { const UserLoading(); }
 class UserLoaded extends UserState {
   final User user;
   const UserLoaded(this.user);
@@ -234,7 +236,7 @@ class UserError extends UserState {
 
 ### Visual accessibility:
 - [ ] Contrast ratio >= 4.5:1 for text against background
-- [ ] Tappable targets are at least 48x48 pixels
+- [ ] Tappable targets are at least 48x48 logical pixels
 - [ ] Color is not the sole indicator of state (use icons/text alongside)
 - [ ] Text scales with system font size settings
 
@@ -265,14 +267,14 @@ class UserError extends UserState {
 ## 9. Security
 
 ### Secure storage:
-- [ ] Sensitive data (tokens, credentials) stored using platform-secure storage (Keychain on iOS, EncryptedSharedPreferences on Android)
+- [ ] Sensitive data (tokens, credentials) stored using platform-secure storage (Keychain on iOS, Android Keystore-backed storage, e.g. via `flutter_secure_storage`), not `SharedPreferences`
 - [ ] Never store secrets in plaintext storage
 - [ ] Biometric authentication gating considered for sensitive operations
 
 ### API key handling:
-- [ ] API keys NOT hardcoded in Dart source — use `--dart-define`, `.env` files excluded from VCS, or compile-time configuration
-- [ ] Secrets not committed to git — check `.gitignore`
-- [ ] Backend proxy used for truly secret keys (client should never hold server secrets)
+- [ ] Everything shipped in the app is public: values from `--dart-define`, bundled `.env` assets and Dart constants can all be extracted from the binary. Only publishable/restricted client keys belong in the app
+- [ ] Server secrets (payment, admin, third-party API secrets) live only on a backend the app calls
+- [ ] Secrets not committed to git — check `.gitignore` and the build configuration files
 
 ### Input validation:
 - [ ] All user input validated before sending to API
@@ -292,7 +294,7 @@ class UserError extends UserState {
 
 ### Evaluating pub.dev packages:
 - [ ] Check **pub points score** (aim for 130+/160)
-- [ ] Check **likes** and **popularity** as community signals
+- [ ] Check **likes** and **downloads** as community signals
 - [ ] Verify the publisher is **verified** on pub.dev
 - [ ] Check last publish date — stale packages (>1 year) are a risk
 - [ ] Review open issues and response time from maintainers
@@ -302,13 +304,14 @@ class UserError extends UserState {
 ### Version constraints:
 - [ ] Use caret syntax (`^1.2.3`) for dependencies — allows compatible updates
 - [ ] Pin exact versions only when absolutely necessary
+- [ ] For apps, `pubspec.lock` is committed so builds are reproducible
 - [ ] Run `flutter pub outdated` regularly to track stale dependencies
 - [ ] No dependency overrides in production `pubspec.yaml` — only for temporary fixes with a comment/issue link
 - [ ] Minimize transitive dependency count — each dependency is an attack surface
 
 ### Monorepo-specific (melos/workspace):
 - [ ] Internal packages import only from public API — no `package:other/src/internal.dart` (breaks Dart package encapsulation)
-- [ ] Internal package dependencies use workspace resolution, not hardcoded `path: ../../` relative strings
+- [ ] Internal package dependencies follow the workspace tool's convention (pub workspaces or melos) consistently
 - [ ] All sub-packages share or inherit root `analysis_options.yaml`
 
 ---
@@ -333,13 +336,13 @@ class UserError extends UserState {
 - [ ] `FlutterError.onError` overridden to capture framework errors (build, layout, paint)
 - [ ] `PlatformDispatcher.instance.onError` set for async errors not caught by Flutter
 - [ ] `ErrorWidget.builder` customized for release mode (user-friendly instead of red screen)
-- [ ] Global error capture wrapper around `runApp` (e.g., `runZonedGuarded`, Sentry/Crashlytics wrapper)
+- [ ] Uncaught async errors captured via `PlatformDispatcher.instance.onError` (the approach in the Flutter error-handling docs); `runZonedGuarded` only if the project has a reason, and with `ensureInitialized()` inside the same zone
 
 ### Error reporting:
 - [ ] Error reporting service integrated (Firebase Crashlytics, Sentry, or equivalent)
 - [ ] Non-fatal errors reported with stack traces
 - [ ] State management error observer wired to error reporting (e.g., BlocObserver, ProviderObserver, or equivalent for your solution)
-- [ ] User-identifiable info (user ID) attached to error reports for debugging
+- [ ] Reports carry no tokens, credentials or personal data; any user identifier attached is pseudonymous and allowed by the privacy policy
 
 ### Graceful degradation:
 - [ ] API errors result in user-friendly error UI, not crashes

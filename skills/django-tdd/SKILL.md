@@ -16,12 +16,17 @@ Test-driven development for Django applications using pytest, factory_boy, and D
 - Testing Django models, views, and serializers
 - Setting up testing infrastructure for Django projects
 
+Snippets omit imports and fixtures already shown elsewhere in this file (`Product`,
+`reverse`, `Decimal`, a `category` fixture, ...). Methods such as `reduce_stock()` are the
+behaviour under test: they do not exist until the GREEN step writes them.
+
 ## TDD Workflow for Django
 
 ### Red-Green-Refactor Cycle
 
 ```python
 # Step 1: RED - Write failing test
+@pytest.mark.django_db  # without it pytest-django refuses database access
 def test_user_creation():
     user = User.objects.create_user(email='test@example.com', password='testpass123')
     assert user.email == 'test@example.com'
@@ -58,41 +63,58 @@ markers =
     integration: marks tests as integration tests
 ```
 
+`--cov` needs `pytest-cov`. `--nomigrations` builds tables straight from the models, so
+it never exercises the migrations: keep at least one CI run without it (or run
+`python manage.py makemigrations --check --dry-run` and a migrate on an empty database).
+
 ### Test Settings
 
 ```python
 # config/settings/test.py
 from .base import *
 
-DEBUG = True
+# The test runner creates and destroys its own database (named test_<NAME>) on the
+# server configured here. Point it at a local or disposable server ONLY: never let test
+# settings inherit production host/credentials from the environment.
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': ':memory:',
+        'ENGINE': 'django.db.backends.postgresql',  # same engine as production
+        'NAME': 'myproject',
+        'USER': 'myproject_test',
+        'PASSWORD': 'test',            # throwaway credential of the local test server
+        'HOST': 'localhost',
+        'PORT': '5432',
     }
 }
+# SQLite in memory is faster but hides PostgreSQL behaviour (constraints, JSONField
+# lookups, select_for_update, case sensitivity): use it only for pure-logic suites.
 
-# Disable migrations for speed
-class DisableMigrations:
-    def __contains__(self, item):
-        return True
-
-    def __getitem__(self, item):
-        return None
-
-MIGRATION_MODULES = DisableMigrations()
-
-# Faster password hashing
+# Faster password hashing (tests only, never in real settings)
 PASSWORD_HASHERS = [
     'django.contrib.auth.hashers.MD5PasswordHasher',
 ]
 
-# Email backend
-EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+# Emails are captured in django.core.mail.outbox (the test runner forces this anyway)
+EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
 
-# Celery always eager
+# Celery eager mode: emulation only, see the django-celery skill for its limits
 CELERY_TASK_ALWAYS_EAGER = True
 CELERY_TASK_EAGER_PROPAGATES = True
+```
+
+The test runner forces `DEBUG = False` regardless of settings. A cheap safety net in
+`conftest.py` refuses to run against anything but a local server:
+
+```python
+# tests/conftest.py
+import pytest
+from django.conf import settings
+
+@pytest.fixture(scope='session', autouse=True)
+def _refuse_non_local_database():
+    host = settings.DATABASES['default'].get('HOST') or 'localhost'
+    if host not in {'localhost', '127.0.0.1', 'db-test'}:
+        pytest.exit(f'Refusing to run tests against database host {host!r}')
 ```
 
 ### conftest.py
@@ -155,9 +177,8 @@ def authenticated_api_client(api_client, user):
 # tests/factories.py
 import factory
 from factory import fuzzy
-from datetime import datetime, timedelta
 from django.contrib.auth import get_user_model
-from apps.products.models import Product, Category
+from apps.products.models import Product, Category, Tag
 
 User = get_user_model()
 
@@ -169,7 +190,10 @@ class UserFactory(factory.django.DjangoModelFactory):
 
     email = factory.Sequence(lambda n: f"user{n}@example.com")
     username = factory.Sequence(lambda n: f"user{n}")
-    password = factory.PostGenerationMethodCall('set_password', 'testpass123')
+    # factory_boy 3.3+: hashes the password before the single save.
+    # (PostGenerationMethodCall('set_password', ...) relies on the save-after-postgeneration
+    # behaviour that factory_boy 3.3 deprecated.)
+    password = factory.django.Password('testpass123')
     first_name = factory.Faker('first_name')
     last_name = factory.Faker('last_name')
     is_active = True
@@ -180,9 +204,16 @@ class CategoryFactory(factory.django.DjangoModelFactory):
     class Meta:
         model = Category
 
-    name = factory.Faker('word')
-    slug = factory.LazyAttribute(lambda obj: obj.name.lower())
+    name = factory.Sequence(lambda n: f"Category {n}")
+    slug = factory.Sequence(lambda n: f"category-{n}")  # unique field: never Faker('word')
     description = factory.Faker('text')
+
+class TagFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Tag
+        django_get_or_create = ('name',)
+
+    name = factory.Sequence(lambda n: f"tag{n}")
 
 class ProductFactory(factory.django.DjangoModelFactory):
     """Factory for Product model."""
@@ -191,7 +222,7 @@ class ProductFactory(factory.django.DjangoModelFactory):
         model = Product
 
     name = factory.Faker('sentence', nb_words=3)
-    slug = factory.LazyAttribute(lambda obj: obj.name.lower().replace(' ', '-'))
+    slug = factory.Sequence(lambda n: f"product-{n}")
     description = factory.Faker('text')
     price = fuzzy.FuzzyDecimal(10.00, 1000.00, 2)
     stock = fuzzy.FuzzyInteger(0, 100)
@@ -213,13 +244,18 @@ class ProductFactory(factory.django.DjangoModelFactory):
 
 ```python
 # tests/test_models.py
+from decimal import Decimal
+
 import pytest
-from tests.factories import ProductFactory, UserFactory
+from tests.factories import ProductFactory, TagFactory, UserFactory
+
+pytestmark = pytest.mark.django_db  # every test in this module may use the database
 
 def test_product_creation():
     """Test product creation using factory."""
-    product = ProductFactory(price=100.00, stock=50)
-    assert product.price == 100.00
+    product = ProductFactory(price=Decimal('100.00'), stock=50)
+    product.refresh_from_db()  # compare what the database stored
+    assert product.price == Decimal('100.00')
     assert product.stock == 50
     assert product.is_active is True
 
@@ -282,15 +318,19 @@ class TestProductModel:
         assert product.created_at is not None
 
     def test_product_slug_generation(self, db):
-        """Test automatic slug generation."""
-        product = ProductFactory(name='Test Product')
+        """Test automatic slug generation (empty slug so Product.save() fills it)."""
+        product = ProductFactory(name='Test Product', slug='')
         assert product.slug == 'test-product'
 
     def test_product_price_validation(self, db):
         """Test price cannot be negative."""
-        product = ProductFactory(price=-10)
-        with pytest.raises(ValidationError):
+        # build(), not create(): saving would hit the database CHECK constraint first.
+        product = ProductFactory.build(
+            price=Decimal('-10.00'), category=CategoryFactory(), created_by=UserFactory()
+        )
+        with pytest.raises(ValidationError) as exc:
             product.full_clean()
+        assert 'price' in exc.value.message_dict
 
     def test_product_manager_active(self, db):
         """Test active manager method."""
@@ -397,22 +437,23 @@ class TestProductSerializer:
         assert data['price'] == str(product.price)
 
     def test_deserialize_product(self, db):
-        """Test deserializing product data."""
+        """Test deserializing product data (serializer with a writable `category`)."""
+        category = CategoryFactory()
         data = {
             'name': 'Test Product',
             'description': 'Test description',
             'price': '99.99',
             'stock': 10,
-            'category': 1,
+            'category': category.pk,  # never a hard-coded id
         }
 
         serializer = ProductSerializer(data=data)
 
-        assert serializer.is_valid()
+        assert serializer.is_valid(), serializer.errors
         product = serializer.save()
 
         assert product.name == 'Test Product'
-        assert float(product.price) == 99.99
+        assert product.price == Decimal('99.99')
 
     def test_price_validation(self, db):
         """Test price validation."""
@@ -486,9 +527,11 @@ class TestProductAPI:
 
         response = api_client.post(url, data)
 
-        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        # 401 when the first authentication class sends WWW-Authenticate (token/JWT);
+        # 403 when SessionAuthentication comes first.
+        assert response.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
 
-    def test_create_product_authorized(self, authenticated_api_client, db):
+    def test_create_product_authorized(self, authenticated_api_client, db, category):
         """Test creating product as authenticated user."""
         url = reverse('api:product-list')
         data = {
@@ -496,6 +539,7 @@ class TestProductAPI:
             'description': 'Test',
             'price': '99.99',
             'stock': 10,
+            'category': category.pk,
         }
 
         response = authenticated_api_client.post(url, data)
@@ -503,9 +547,10 @@ class TestProductAPI:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data['name'] == 'Test Product'
 
-    def test_update_product(self, authenticated_api_client, db):
-        """Test updating a product."""
-        product = ProductFactory(created_by=authenticated_api_client.user)
+    def test_update_product(self, authenticated_api_client, user, db):
+        """Test updating a product. APIClient has no `.user`: use the same `user`
+        fixture that authenticated_api_client authenticated."""
+        product = ProductFactory(created_by=user)
 
         url = reverse('api:product-detail', kwargs={'pk': product.id})
         data = {'name': 'Updated Product'}
@@ -515,14 +560,24 @@ class TestProductAPI:
         assert response.status_code == status.HTTP_200_OK
         assert response.data['name'] == 'Updated Product'
 
-    def test_delete_product(self, authenticated_api_client, db):
+    def test_delete_product(self, authenticated_api_client, user, db):
         """Test deleting a product."""
-        product = ProductFactory(created_by=authenticated_api_client.user)
+        product = ProductFactory(created_by=user)
 
         url = reverse('api:product-detail', kwargs={'pk': product.id})
         response = authenticated_api_client.delete(url)
 
         assert response.status_code == status.HTTP_204_NO_CONTENT
+
+    def test_cannot_delete_others_product(self, authenticated_api_client, db):
+        """Authorization: another user's product must not be deletable."""
+        product = ProductFactory()  # created_by a different user
+
+        url = reverse('api:product-detail', kwargs={'pk': product.id})
+        response = authenticated_api_client.delete(url)
+
+        assert response.status_code in (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND)
+        assert Product.objects.filter(pk=product.pk).exists()
 
     def test_filter_products_by_price(self, api_client, db):
         """Test filtering products by price."""
@@ -551,9 +606,14 @@ class TestProductAPI:
 
 ### Mocking External Services
 
+Patch the name where the code under test looks it up (`apps.payments.services.stripe`),
+not where it is defined. The gateway call shape below is illustrative (Stripe's recommended
+API is PaymentIntents; check the provider's docs). Tests never reach a real gateway, not
+even its test mode, unless they are an explicitly separate, opt-in suite.
+
 ```python
 # tests/test_views.py
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 import pytest
 
 class TestPaymentView:
@@ -561,10 +621,9 @@ class TestPaymentView:
 
     @patch('apps.payments.services.stripe')
     def test_successful_payment(self, mock_stripe, client, user, product):
-        """Test successful payment with mocked Stripe."""
-        # Configure mock
-        mock_stripe.Charge.create.return_value = {
-            'id': 'ch_123',
+        """Test successful payment with mocked gateway."""
+        mock_stripe.PaymentIntent.create.return_value = {
+            'id': 'pi_123',
             'status': 'succeeded',
             'amount': 9999,
         }
@@ -572,21 +631,33 @@ class TestPaymentView:
         client.force_login(user)
         response = client.post(reverse('payments:process'), {
             'product_id': product.id,
-            'token': 'tok_visa',
+            'payment_method': 'pm_card_visa',
         })
 
         assert response.status_code == 302
-        mock_stripe.Charge.create.assert_called_once()
+        mock_stripe.PaymentIntent.create.assert_called_once()
+        # The charge must carry a stable idempotency key so retries cannot double-charge
+        assert 'idempotency_key' in mock_stripe.PaymentIntent.create.call_args.kwargs
+
+    @patch('apps.payments.services.stripe')
+    def test_double_submit_charges_once(self, mock_stripe, client, user, product):
+        mock_stripe.PaymentIntent.create.return_value = {'id': 'pi_123', 'status': 'succeeded'}
+        client.force_login(user)
+        payload = {'product_id': product.id, 'payment_method': 'pm_card_visa'}
+        client.post(reverse('payments:process'), payload)
+        client.post(reverse('payments:process'), payload)
+        keys = {c.kwargs['idempotency_key'] for c in mock_stripe.PaymentIntent.create.call_args_list}
+        assert len(keys) == 1  # or exactly one call, depending on the design
 
     @patch('apps.payments.services.stripe')
     def test_failed_payment(self, mock_stripe, client, user, product):
-        """Test failed payment."""
-        mock_stripe.Charge.create.side_effect = Exception('Card declined')
+        """Test failed payment (use the gateway library's own card-error class)."""
+        mock_stripe.PaymentIntent.create.side_effect = Exception('Card declined')
 
         client.force_login(user)
         response = client.post(reverse('payments:process'), {
             'product_id': product.id,
-            'token': 'tok_visa',
+            'payment_method': 'pm_card_visa',
         })
 
         assert response.status_code == 302
@@ -598,9 +669,8 @@ class TestPaymentView:
 ```python
 # tests/test_email.py
 from django.core import mail
-from django.test import override_settings
 
-@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+# The test runner already uses the locmem backend; mail.outbox is emptied per test.
 def test_order_confirmation_email(db, order):
     """Test order confirmation email."""
     order.send_confirmation_email()
@@ -616,8 +686,11 @@ def test_order_confirmation_email(db, order):
 
 ```python
 # tests/test_integration.py
+from unittest.mock import patch
+
 import pytest
 from django.urls import reverse
+from apps.orders.models import Order
 from tests.factories import UserFactory, ProductFactory
 
 class TestCheckoutFlow:
@@ -625,18 +698,18 @@ class TestCheckoutFlow:
 
     def test_guest_to_purchase_flow(self, client, db):
         """Test complete flow from guest to purchase."""
-        # Step 1: Register
+        # Step 1: Register (the password must pass AUTH_PASSWORD_VALIDATORS)
         response = client.post(reverse('users:register'), {
             'email': 'test@example.com',
-            'password': 'testpass123',
-            'password_confirm': 'testpass123',
+            'password': 'a-long-test-passphrase-42',
+            'password_confirm': 'a-long-test-passphrase-42',
         })
         assert response.status_code == 302
 
         # Step 2: Login
         response = client.post(reverse('users:login'), {
             'email': 'test@example.com',
-            'password': 'testpass123',
+            'password': 'a-long-test-passphrase-42',
         })
         assert response.status_code == 302
 
@@ -657,8 +730,8 @@ class TestCheckoutFlow:
         assert response.status_code == 200
         assert product.name in response.content.decode()
 
-        # Step 6: Complete purchase
-        with patch('apps.checkout.services.process_payment') as mock_payment:
+        # Step 6: Complete purchase (patch where the view looks the function up)
+        with patch('apps.checkout.views.process_payment') as mock_payment:
             mock_payment.return_value = True
             response = client.post(reverse('checkout:complete'))
 
@@ -671,7 +744,7 @@ class TestCheckoutFlow:
 ### DO
 
 - **Use factories**: Instead of manual object creation
-- **One assertion per test**: Keep tests focused
+- **One behaviour per test**: Keep tests focused (several asserts on one behaviour are fine)
 - **Descriptive test names**: `test_user_cannot_delete_others_post`
 - **Test edge cases**: Empty inputs, None values, boundary conditions
 - **Mock external services**: Don't depend on external APIs
@@ -687,7 +760,10 @@ class TestCheckoutFlow:
 - **Don't make tests dependent**: Tests should run in any order
 - **Don't over-mock**: Mock only external dependencies
 - **Don't test private methods**: Test public interface
-- **Don't use production database**: Always use test database
+- **Don't use production database**: test settings point at a local/disposable server,
+  with the host guard above; never run the suite with production credentials in the environment
+- **Don't let on-commit work go untested**: `TestCase`/`django_db` never commit; use
+  `django_capture_on_commit_callbacks(execute=True)` (see `django-celery`)
 
 ## Coverage
 
@@ -697,8 +773,7 @@ class TestCheckoutFlow:
 # Run tests with coverage
 pytest --cov=apps --cov-report=html --cov-report=term-missing
 
-# Generate HTML report
-open htmlcov/index.html
+# HTML report is written to htmlcov/index.html (open it in a browser)
 ```
 
 ### Coverage Goals
@@ -723,8 +798,8 @@ open htmlcov/index.html
 | `patch('module.function')` | Mock external dependencies |
 | `override_settings` | Temporarily change settings |
 | `force_authenticate()` | Bypass authentication in tests |
-| `assertRedirects` | Check for redirects |
-| `assertTemplateUsed` | Verify template usage |
+| `assertRedirects` | Check for redirects (`from pytest_django.asserts import assertRedirects`) |
+| `assertTemplateUsed` | Verify template usage (same module) |
 | `mail.outbox` | Check sent emails |
 
 Remember: Tests are documentation. Good tests explain how your code should work. Keep them simple, readable, and maintainable.

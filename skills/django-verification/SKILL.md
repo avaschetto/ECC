@@ -9,6 +9,15 @@ metadata:
 
 Run before PRs, after major changes, and pre-deploy to ensure Django application quality and security.
 
+## Safety Rules
+
+- **Disposable database only.** Tests and any `migrate` run against a local/CI database
+  created for the purpose, never against a database reachable with production credentials.
+  Before Phase 3/4, confirm which `DJANGO_SETTINGS_MODULE` and database host are in use.
+- **No writes to shared services.** No `collectstatic --clear`, no superuser creation, no test
+  messages into production logs or caches.
+- If a tool is missing, report it as "not run" rather than as passed.
+
 ## When to Activate
 
 - Before opening a pull request for a Django project
@@ -27,8 +36,9 @@ python --version  # Should match project requirements
 which python
 pip list --outdated
 
-# Verify environment variables
-python -c "import os; import environ; print('DJANGO_SECRET_KEY set' if os.environ.get('DJANGO_SECRET_KEY') else 'MISSING: DJANGO_SECRET_KEY')"
+# Verify environment variables (prints only whether it is set, never the value)
+python -c "import os; print('DJANGO_SECRET_KEY set' if os.environ.get('DJANGO_SECRET_KEY') else 'MISSING: DJANGO_SECRET_KEY')"
+echo "$DJANGO_SETTINGS_MODULE"
 ```
 
 If environment is misconfigured, stop and fix.
@@ -63,21 +73,22 @@ Common issues:
 ## Phase 3: Migrations
 
 ```bash
-# Check for unapplied migrations
+# Model changes without migrations: exits non-zero, writes nothing
+# (--dry-run matters on Django < 4.2, where --check alone still wrote files)
+python manage.py makemigrations --check --dry-run
+
+# Unapplied migrations / plan on the configured database (read-only)
 python manage.py showmigrations
-
-# Create missing migrations
-python manage.py makemigrations --check
-
-# Dry-run migration application
 python manage.py migrate --plan
 
-# Apply migrations (test environment)
-python manage.py migrate
-
-# Check for migration conflicts
-python manage.py makemigrations --merge  # Only if conflicts exist
+# SQL a migration would run, to review locks on big tables
+python manage.py sqlmigrate <app> <migration>
 ```
+
+Applying migrations happens only on the disposable test database (the test runner does it
+when `--nomigrations` is not used). Conflicting leaf migrations are reported, not merged:
+`makemigrations --merge` writes files: it is a fix, not a check. For risky schema
+changes on large tables see the `database-migrations` skill.
 
 Report:
 - Number of pending migrations
@@ -87,7 +98,7 @@ Report:
 ## Phase 4: Tests + Coverage
 
 ```bash
-# Run all tests with pytest
+# Run all tests with pytest (test settings pointing at a local/disposable database)
 pytest --cov=apps --cov-report=html --cov-report=term-missing --reuse-db
 
 # Run specific app tests
@@ -97,8 +108,7 @@ pytest apps/users/tests/
 pytest -m "not slow"  # Skip slow tests
 pytest -m integration  # Only integration tests
 
-# Coverage report
-open htmlcov/index.html
+# Coverage report: htmlcov/index.html
 ```
 
 Report:
@@ -120,20 +130,18 @@ Coverage targets:
 
 ```bash
 # Dependency vulnerabilities
-pip-audit
-safety check --full-report
+pip-audit -r requirements.txt
+# `safety check` is deprecated in Safety 3.x (replaced by `safety scan`, which needs an account)
 
 # Django security checks
 python manage.py check --deploy
 
-# Bandit security linter
-bandit -r . -f json -o bandit-report.json
+# Bandit security linter (exclude virtualenvs and tests)
+bandit -r . -x ./.venv,./venv,./tests -q
 
-# Secret scanning (if gitleaks is installed)
-gitleaks detect --source . --verbose
-
-# Environment variable check
-python -c "from django.core.exceptions import ImproperlyConfigured; from django.conf import settings; settings.DEBUG"
+# Secret scanning (if gitleaks is installed). --redact keeps secrets out of the output
+# and of this report; never paste a found secret, only file:line and the rule id.
+gitleaks detect --source . --redact --no-banner
 ```
 
 Report:
@@ -148,18 +156,17 @@ Report:
 # Check for model issues
 python manage.py check
 
-# Collect static files
-python manage.py collectstatic --noinput --clear
-
-# Create superuser (if needed for tests)
-echo "from apps.users.models import User; User.objects.create_superuser('admin@example.com', 'admin')" | python manage.py shell
-
-# Database integrity
+# Database-dependent system checks (connects to the configured database, read-only)
 python manage.py check --database default
 
-# Cache verification (if using Redis)
-python -c "from django.core.cache import cache; cache.set('test', 'value', 10); print(cache.get('test'))"
+# Static files: dry-run only; never --clear (it deletes everything in STATIC_ROOT or the
+# remote static storage before copying)
+python manage.py collectstatic --noinput --dry-run
 ```
+
+Do not create users (superusers least of all) as part of a verification: tests create
+their own users through fixtures. Cache reachability is checked against a local or test
+cache, not by writing keys into a production Redis.
 
 ## Phase 7: Performance Checks
 
@@ -168,17 +175,16 @@ python -c "from django.core.cache import cache; cache.set('test', 'value', 10); 
 # Run in dev mode with DEBUG=True and access a page
 # Look for duplicate queries in SQL panel
 
-# Query count analysis
-django-admin debugsqlshell  # If django-debug-sqlshell installed
+# Query count analysis: shell that prints each SQL query (part of django-debug-toolbar)
+python manage.py debugsqlshell
 
-# Check for missing indexes
-python manage.py shell << EOF
-from django.db import connection
-with connection.cursor() as cursor:
-    cursor.execute("SELECT table_name, index_name FROM information_schema.statistics WHERE table_schema = 'public'")
-    print(cursor.fetchall())
-EOF
+# Query counts in tests: assert them where they matter
+#   from django.test.utils import CaptureQueriesContext / pytest-django's django_assert_num_queries
 ```
+
+Missing indexes are a PostgreSQL catalog question (e.g. unindexed foreign keys, tables with
+many sequential scans in `pg_stat_user_tables`): see the `postgres-patterns` skill for the
+queries. Run them on a staging copy; `EXPLAIN ANALYZE` executes the statement.
 
 Report:
 - Number of queries per page (should be < 50 for typical pages)
@@ -202,8 +208,8 @@ python manage.py findstatic css/style.css
 
 ## Phase 9: Configuration Review
 
-```python
-# Run in Python shell to verify settings
+```bash
+# Run with the production settings module; prints only pass/fail, never values
 python manage.py shell << EOF
 from django.conf import settings
 import os
@@ -226,31 +232,28 @@ EOF
 
 ## Phase 10: Logging Configuration
 
-```bash
-# Test logging output
-python manage.py shell << EOF
-import logging
-logger = logging.getLogger('django')
-logger.warning('Test warning message')
-logger.error('Test error message')
-EOF
+Review `LOGGING` in the settings rather than emitting test records: with the default
+configuration an ERROR on the `django` logger is mailed to `ADMINS`, and with Sentry it
+opens an alert. Check that:
 
-# Check log files (if configured)
-tail -f /var/log/django/django.log
+- handlers write where the operators expect (file path writable, or stdout in containers);
+- no logger or middleware writes request bodies, `Authorization`/`Cookie` headers, tokens
+  or passwords;
+- `django.security` warnings are kept.
+
+```bash
+# Last lines of an existing log file (if configured); -n, not -f, so the command returns
+tail -n 50 /var/log/django/django.log
 ```
 
 ## Phase 11: API Documentation (if DRF)
 
 ```bash
-# Generate schema
-python manage.py generateschema --format openapi-json > schema.json
+# drf-spectacular (OpenAPI 3): generate and validate in one step
+python manage.py spectacular --validate --file schema.yml
 
-# Validate schema
-# Check if schema.json is valid JSON
-python -c "import json; json.load(open('schema.json'))"
-
-# Access Swagger UI (if using drf-yasg)
-# Visit http://localhost:8000/swagger/ in browser
+# DRF's own `generateschema` is deprecated in favour of third-party generators;
+# drf-yasg produces OpenAPI 2.0 (Swagger) only.
 ```
 
 ## Phase 12: Diff Review
@@ -315,15 +318,14 @@ Phase 4: Tests + Coverage
 
 Phase 5: Security Scan
   ✗ pip-audit: 2 vulnerabilities found (fix required)
-  ✓ safety check: No issues
+  - safety: not run (not installed)
   ✓ bandit: No security issues
   ✓ No secrets detected
   ✓ DEBUG = False
 
 Phase 6: Django Commands
-  ✓ collectstatic completed
-  ✓ Database integrity OK
-  ✓ Cache backend reachable
+  ✓ collectstatic --dry-run completed
+  ✓ Database checks OK
 
 Phase 7: Performance
   ✓ No N+1 queries detected
@@ -345,11 +347,10 @@ Phase 9: Configuration
 
 Phase 10: Logging
   ✓ Logging configured
-  ✓ Log files writable
+  ✓ No sensitive fields logged
 
 Phase 11: API Documentation
-  ✓ Schema generated
-  ✓ Swagger UI accessible
+  ✓ Schema generated and validated
 
 Phase 12: Diff Review
   Files changed: 12
@@ -389,6 +390,9 @@ NEXT STEPS:
 
 ### GitHub Actions Example
 
+Pin each action to a maintained major version (check the action's releases; the majors
+below are examples) or to a commit SHA.
+
 ```yaml
 # .github/workflows/django-verification.yml
 name: Django Verification
@@ -400,9 +404,11 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:14
+        image: postgres:16          # same major as production
         env:
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_PASSWORD: postgres  # throwaway CI container credential
+        ports:
+          - 5432:5432               # required: the job runs on the host, not in a container
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
@@ -410,15 +416,15 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Cache pip
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
@@ -426,7 +432,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
-          pip install ruff black mypy pytest pytest-django pytest-cov bandit safety pip-audit
+          pip install ruff black isort mypy pytest pytest-django pytest-cov bandit pip-audit
 
       - name: Code quality checks
         run: |
@@ -437,9 +443,8 @@ jobs:
 
       - name: Security scan
         run: |
-          bandit -r . -f json -o bandit-report.json
-          safety check --full-report
-          pip-audit
+          bandit -r . -x ./tests -q
+          pip-audit -r requirements.txt
 
       - name: Run tests
         env:
@@ -449,7 +454,9 @@ jobs:
           pytest --cov=apps --cov-report=xml --cov-report=term-missing
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}  # v4+ requires a token for most repositories
 ```
 
 ## Quick Reference
@@ -460,11 +467,11 @@ jobs:
 | Type checking | `mypy .` |
 | Linting | `ruff check .` |
 | Formatting | `black . --check` |
-| Migrations | `python manage.py makemigrations --check` |
+| Migrations | `python manage.py makemigrations --check --dry-run` |
 | Tests | `pytest --cov=apps` |
 | Security | `pip-audit && bandit -r .` |
 | Django check | `python manage.py check --deploy` |
-| Collectstatic | `python manage.py collectstatic --noinput` |
+| Collectstatic | `python manage.py collectstatic --noinput --dry-run` |
 | Diff stats | `git diff --stat` |
 
 Remember: Automated verification catches common issues but doesn't replace manual code review and testing in staging environment.

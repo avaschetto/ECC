@@ -28,6 +28,11 @@ redelivery path. Failure and timeout acknowledgement behavior is controlled
 separately by `task_acks_on_failure_or_timeout`, which applies only to tasks using
 late acknowledgement.
 
+With the Redis (and SQS) broker, a late-acknowledged task that runs longer than the
+broker `visibility_timeout` is delivered to a second worker while the first is still
+running. Set `broker_transport_options['visibility_timeout']` above the longest task
+runtime and the longest ETA/countdown in use.
+
 ## Publish After the Database Commits
 
 With Celery 5.4 or newer, `delay_on_commit()` and `apply_async_on_commit()` are

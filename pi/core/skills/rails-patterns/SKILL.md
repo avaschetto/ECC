@@ -112,6 +112,8 @@ class InvoicesController < ApplicationController
       redirect_to result.invoice, notice: "Invoice created"
     else
       @invoice = result.invoice
+      # 422 is required for Turbo to render the form errors. Rack 3.1+ names the
+      # symbol :unprocessable_content (the old name still works with a deprecation warning).
       render :new, status: :unprocessable_entity
     end
   end
@@ -150,7 +152,10 @@ module Invoices
       begin
         send_notifications(invoice)
       rescue StandardError => e
-        Rails.logger.error("Notification dispatch failed for invoice #{invoice.id}: #{e.message}")
+        # The invoice is saved; do not hide the failure: log it AND report it to the
+        # error tracker (or record it for a retry), since the accounting export is lost otherwise.
+        Rails.logger.error("Notification dispatch failed for invoice #{invoice.id}: #{e.class}")
+        Rails.error.report(e, handled: true, context: { invoice_id: invoice.id })
       end
       Result.new(success: true, invoice: invoice, errors: nil)
     rescue ActiveRecord::RecordInvalid => e
@@ -239,8 +244,10 @@ module Invoices
 
     attr_reader :scope, :as_of
 
+    # A subquery, not pluck: no ids loaded into Ruby, and the nil filter matters:
+    # `NOT IN (..., NULL)` matches no rows at all in SQL.
     def paid_invoice_ids
-      Payment.where(created_at: ..as_of).pluck(:invoice_id)
+      Payment.where(created_at: ..as_of).where.not(invoice_id: nil).select(:invoice_id)
     end
   end
 end
@@ -274,7 +281,8 @@ add_column :posts, :comments_count, :integer, default: 0, null: false
 
 `post.comments_count` becomes a column read instead of a `COUNT(*)`. This example
 assumes a new table; adding a counter cache to a table that already has rows requires a
-backfill, which is out of scope here.
+backfill, which is out of scope here. `delete_all`, `update_all` and `insert_all` bypass
+callbacks and leave the counter wrong.
 
 ### Background job shape
 
@@ -306,6 +314,10 @@ end
 ```ruby
 add_index :accounting_exports, :idempotency_key, unique: true
 ```
+
+The key includes `updated_at` on purpose: an edited invoice is exported again. If any
+unrelated update (a status change, a touch) must NOT cause a second export, derive the key
+from the invoice id and the exported content instead.
 
 The unique index is what makes this safe: when two attempts race, the database rejects
 the second insert and Active Record resolves the conflict inside the call, returning the
@@ -380,7 +392,8 @@ export default class extends Controller {
 ### Acceptable vs unacceptable callbacks
 
 ```ruby
-# Acceptable: pure data normalization
+# Acceptable: pure data normalization (Rails 7.1+ also offers
+# `normalizes :email, with: ->(e) { e.strip.downcase }`)
 class User < ApplicationRecord
   before_validation :normalize_email
 
@@ -463,7 +476,7 @@ If the page is server-rendered with occasional interactivity, Hotwire ships fast
 
 - Keep controllers thin; push business logic into services.
 - Return Result objects from services so callers branch on outcome, not exceptions.
-- Wrap multi-record writes in a transaction; let notification/side-effect failures log without breaking the primary write.
+- Wrap multi-record writes in a transaction; let notification/side-effect failures be logged and reported without breaking the primary write.
 - Pass IDs to jobs, keep `perform` idempotent, set retry/discard explicitly.
 - Default to eager loading; treat an accidental N+1 as a bug, not a nuisance.
 - Reserve concerns for behavior shared across at least two unrelated models.

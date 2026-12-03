@@ -34,30 +34,31 @@ This skill provides copy-paste-ready Dart/Flutter code patterns organized by con
 
 ```dart
 // Sealed state — prevents impossible states
-sealed class AsyncState<T> {}
-final class Loading<T> extends AsyncState<T> {}
+// The base needs a const constructor, or the subclasses' const constructors don't compile.
+sealed class AsyncState<T> { const AsyncState(); }
+final class Loading<T> extends AsyncState<T> { const Loading(); }
 final class Success<T> extends AsyncState<T> { final T data; const Success(this.data); }
 final class Failure<T> extends AsyncState<T> { final Object error; const Failure(this.error); }
 
-// GoRouter with reactive auth redirect
+// GoRouter with reactive auth redirect (StreamListenable is defined in section 7)
 final router = GoRouter(
-  refreshListenable: GoRouterRefreshStream(authCubit.stream),
+  refreshListenable: StreamListenable(authCubit.stream),
   redirect: (context, state) {
-    final authed = context.read<AuthCubit>().state is AuthAuthenticated;
+    final authed = authCubit.state is AuthAuthenticated;
     if (!authed && !state.matchedLocation.startsWith('/login')) return '/login';
     return null;
   },
   routes: [...],
 );
 
-// Riverpod derived provider with safe firstWhereOrNull
+// Riverpod derived provider with safe firstWhereOrNull (money in integer cents)
 @riverpod
-double cartTotal(Ref ref) {
+int cartTotalCents(Ref ref) {
   final cart = ref.watch(cartNotifierProvider);
   final products = ref.watch(productsProvider).valueOrNull ?? [];
-  return cart.fold(0.0, (total, item) {
+  return cart.fold(0, (total, item) {
     final product = products.firstWhereOrNull((p) => p.id == item.productId);
-    return total + (product?.price ?? 0) * item.quantity;
+    return total + (product?.priceCents ?? 0) * item.quantity;
   });
 }
 ```
@@ -119,11 +120,17 @@ void initState() {
 ### Sealed Classes for State Hierarchies
 
 ```dart
-sealed class UserState {}
+sealed class UserState {
+  const UserState(); // required by the const subclass constructors
+}
 
-final class UserInitial extends UserState {}
+final class UserInitial extends UserState {
+  const UserInitial();
+}
 
-final class UserLoading extends UserState {}
+final class UserLoading extends UserState {
+  const UserLoading();
+}
 
 final class UserLoaded extends UserState {
   const UserLoaded(this.user);
@@ -146,6 +153,11 @@ Widget buildFrom(UserState state) => switch (state) {
 
 ### Freezed for Boilerplate-Free Immutability
 
+Freezed 3.x requires the class to be declared `abstract` (single constructor) or `sealed`
+(union of several factory constructors); the plain `class User with _$User` form of
+Freezed 2.x no longer compiles. `fromJson` also needs `json_serializable`, and both files
+are generated with `dart run build_runner build`.
+
 ```dart
 import 'package:freezed_annotation/freezed_annotation.dart';
 
@@ -153,7 +165,7 @@ part 'user.freezed.dart';
 part 'user.g.dart';
 
 @freezed
-class User with _$User {
+abstract class User with _$User {
   const factory User({
     required String id,
     required String name,
@@ -187,6 +199,8 @@ Future<DashboardData> loadDashboard(UserRepository users, OrderRepository orders
 
   return DashboardData(users: userList, orders: orderList);
 }
+// If any future fails, `.wait` on a record throws ParallelWaitError (with the partial
+// values and errors), not the original exception: catch that type where you handle errors.
 ```
 
 ### Stream Patterns
@@ -197,13 +211,18 @@ Stream<List<Item>> watchCartItems() => _db
     .watchTable('cart_items')
     .map((rows) => rows.map(Item.fromRow).toList());
 
-// In widget layer — declarative, no manual subscription
+// In widget layer. Create the stream once (initState, or in the state-management layer):
+// `stream: cartRepository.watchCartItems()` written inside build() creates a new stream
+// and resubscribes on every rebuild.
+late final Stream<List<Item>> _cartItems = cartRepository.watchCartItems();
+
 StreamBuilder<List<Item>>(
-  stream: cartRepository.watchCartItems(),
+  stream: _cartItems,
   builder: (context, snapshot) => switch (snapshot) {
     AsyncSnapshot(connectionState: ConnectionState.waiting) =>
         const CircularProgressIndicator(),
-    AsyncSnapshot(:final error?) => ErrorWidget(error.toString()),
+    // A user-facing error view; don't show raw exception text to users
+    AsyncSnapshot(hasError: true) => const CartLoadError(),
     AsyncSnapshot(:final data?) => CartList(items: data),
     _ => const SizedBox.shrink(),
   },
@@ -340,13 +359,15 @@ class AuthCubit extends Cubit<AuthState> {
     }
   }
 
-  void logout() {
-    _authService.logout();
+  Future<void> logout() async {
+    await _authService.logout(); // awaited: a failed logout must not be silently dropped
     emit(const AuthState.initial());
   }
 }
 
-// In widget
+// In widget (AuthState is a Freezed sealed union whose cases are named
+// AuthInitial/AuthLoading/AuthAuthenticated/AuthError, e.g.
+// `const factory AuthState.initial() = AuthInitial;`)
 BlocBuilder<AuthCubit, AuthState>(
   builder: (context, state) => switch (state) {
     AuthInitial() => const LoginForm(),
@@ -398,14 +419,15 @@ class CartNotifier extends _$CartNotifier {
 @riverpod
 int cartCount(Ref ref) => ref.watch(cartNotifierProvider).length;
 
+// Money in integer cents: doubles accumulate rounding errors.
 @riverpod
-double cartTotal(Ref ref) {
+int cartTotalCents(Ref ref) {
   final cart = ref.watch(cartNotifierProvider);
   final products = ref.watch(productsProvider).valueOrNull ?? [];
-  return cart.fold(0.0, (total, item) {
-    // firstWhereOrNull (from collection package) avoids StateError when product is missing
+  return cart.fold(0, (total, item) {
+    // firstWhereOrNull (package:collection) avoids StateError when product is missing
     final product = products.firstWhereOrNull((p) => p.id == item.productId);
-    return total + (product?.price ?? 0) * item.quantity;
+    return total + (product?.priceCents ?? 0) * item.quantity;
   });
 }
 ```
@@ -414,13 +436,31 @@ double cartTotal(Ref ref) {
 
 ## 7. Navigation with GoRouter
 
+go_router no longer ships a `GoRouterRefreshStream` helper (it was removed in its 5.0
+migration); adapt a stream to a `Listenable` yourself:
+
 ```dart
+import 'dart:async';
+
+class StreamListenable extends ChangeNotifier {
+  StreamListenable(Stream<dynamic> stream) {
+    _subscription = stream.asBroadcastStream().listen((_) => notifyListeners());
+  }
+  late final StreamSubscription<dynamic> _subscription;
+
+  @override
+  void dispose() {
+    _subscription.cancel();
+    super.dispose();
+  }
+}
+
 final router = GoRouter(
   initialLocation: '/',
   // refreshListenable re-evaluates redirect whenever auth state changes
-  refreshListenable: GoRouterRefreshStream(authCubit.stream),
+  refreshListenable: StreamListenable(authCubit.stream),
   redirect: (context, state) {
-    final isLoggedIn = context.read<AuthCubit>().state is AuthAuthenticated;
+    final isLoggedIn = authCubit.state is AuthAuthenticated;
     final isGoingToLogin = state.matchedLocation == '/login';
     if (!isLoggedIn && !isGoingToLogin) return '/login';
     if (isLoggedIn && isGoingToLogin) return '/';
@@ -443,22 +483,32 @@ final router = GoRouter(
 );
 ```
 
+A client-side redirect is navigation UX, not access control: every API behind these routes
+must enforce authentication and authorization on the server. Deep links and path
+parameters are user input; validate them before use.
+
 ---
 
 ## 8. HTTP with Dio
 
 ```dart
+const apiUrl = String.fromEnvironment('API_URL');
+// fromEnvironment returns '' when --dart-define=API_URL=... was not passed: fail loudly.
+// (A value passed with --dart-define is compiled into the app: never put secrets there.)
+assert(apiUrl.isNotEmpty, 'API_URL not set');
+
 final dio = Dio(BaseOptions(
-  baseUrl: const String.fromEnvironment('API_URL'),
+  baseUrl: apiUrl,
   connectTimeout: const Duration(seconds: 10),
   receiveTimeout: const Duration(seconds: 30),
   headers: {'Content-Type': 'application/json'},
 ));
 
-// Add auth interceptor
-dio.interceptors.add(InterceptorsWrapper(
+// QueuedInterceptorsWrapper processes errors one at a time, so parallel 401s
+// trigger one refresh instead of several racing ones.
+dio.interceptors.add(QueuedInterceptorsWrapper(
   onRequest: (options, handler) async {
-    final token = await secureStorage.read(key: 'auth_token');
+    final token = await secureStorage.read(key: 'auth_token'); // flutter_secure_storage
     if (token != null) options.headers['Authorization'] = 'Bearer $token';
     handler.next(options);
   },
@@ -466,15 +516,22 @@ dio.interceptors.add(InterceptorsWrapper(
     // Guard against infinite retry loops: only attempt refresh once per request
     final isRetry = error.requestOptions.extra['_isRetry'] == true;
     if (!isRetry && error.response?.statusCode == 401) {
-      final refreshed = await attemptTokenRefresh();
+      final refreshed = await attemptTokenRefresh(); // must not go through this interceptor
       if (refreshed) {
         error.requestOptions.extra['_isRetry'] = true;
-        return handler.resolve(await dio.fetch(error.requestOptions));
+        try {
+          return handler.resolve(await dio.fetch(error.requestOptions));
+        } on DioException catch (retryError) {
+          return handler.next(retryError); // never leave the handler uncalled
+        }
       }
     }
     handler.next(error);
   },
 ));
+
+// If you add LogInterceptor, disable header logging in release builds: it prints the
+// Authorization header (the bearer token) by default.
 
 // Repository using Dio
 class UserApiDataSource {
@@ -492,9 +549,18 @@ class UserApiDataSource {
 
 ## 9. Error Handling Architecture
 
+Keep tokens and personal data out of exception messages and custom keys sent to the
+crash reporter.
+
 ```dart
+import 'dart:ui' show PlatformDispatcher;
+
 // Global error capture — set up in main()
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(); // if the reporter is Firebase Crashlytics
+  final crashlytics = FirebaseCrashlytics.instance;
+
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
     crashlytics.recordFlutterFatalError(details);
@@ -505,16 +571,17 @@ void main() {
     return true;
   };
 
+  // Set once here, not inside a build() method (build must stay side-effect free)
+  ErrorWidget.builder = (details) => ProductionErrorWidget(details);
+
   runApp(const App());
 }
 
-// Custom ErrorWidget for production
 class App extends StatelessWidget {
+  const App({super.key});
+
   @override
-  Widget build(BuildContext context) {
-    ErrorWidget.builder = (details) => ProductionErrorWidget(details);
-    return MaterialApp.router(routerConfig: router);
-  }
+  Widget build(BuildContext context) => MaterialApp.router(routerConfig: router);
 }
 ```
 

@@ -25,18 +25,25 @@ Comprehensive security guidelines for Django applications to protect against com
 # settings/production.py
 import os
 
+from django.core.exceptions import ImproperlyConfigured
+
 DEBUG = False  # CRITICAL: Never use True in production
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '').split(',')
+ALLOWED_HOSTS = [h for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h]
 
 # Security headers
 SECURE_SSL_REDIRECT = True
+# Behind a TLS-terminating proxy: set this ONLY if the proxy always overwrites
+# X-Forwarded-Proto; otherwise a client can forge "https" (and without it, redirects loop).
+# SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
-SECURE_HSTS_SECONDS = 31536000  # 1 year
+# Start HSTS low and raise it to a year once every subdomain serves HTTPS;
+# enable PRELOAD only as a deliberate decision (leaving the preload list is slow).
+SECURE_HSTS_SECONDS = 3600
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-SECURE_HSTS_PRELOAD = True
-SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_HSTS_PRELOAD = False
+SECURE_CONTENT_TYPE_NOSNIFF = True  # default True since Django 3.0
 X_FRAME_OPTIONS = 'DENY'
 
 # HTTPS and Cookies
@@ -69,6 +76,9 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 ```
 
+Run `python manage.py check --deploy` with the production settings: it flags most of
+these settings when missing.
+
 ## Authentication
 
 ### Custom User Model
@@ -95,14 +105,16 @@ class User(AbstractUser):
     def __str__(self):
         return self.email
 
-# settings/base.py
+# settings/base.py: set before the FIRST migration; changing it later is a manual migration
 AUTH_USER_MODEL = 'users.User'
 ```
 
 ### Password Hashing
 
 ```python
-# Django uses PBKDF2 by default. For stronger security:
+# Django uses PBKDF2 by default, which is acceptable. Argon2 needs `argon2-cffi`
+# (or `django[argon2]`), BCryptSHA256 needs `bcrypt`. The first entry hashes new
+# passwords; the others only verify (and upgrade) existing hashes.
 PASSWORD_HASHERS = [
     'django.contrib.auth.hashers.Argon2PasswordHasher',
     'django.contrib.auth.hashers.PBKDF2PasswordHasher',
@@ -115,7 +127,9 @@ PASSWORD_HASHERS = [
 
 ```python
 # Session configuration
-SESSION_ENGINE = 'django.contrib.sessions.backends.cache'  # Or 'db'
+# 'cache' loses every session on cache eviction/restart, and with a per-process cache
+# (LocMemCache) sessions break across workers. 'cached_db' is the safe cached choice.
+SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db'
 SESSION_CACHE_ALIAS = 'default'
 SESSION_COOKIE_AGE = 3600 * 24 * 7  # 1 week
 SESSION_SAVE_EVERY_REQUEST = False
@@ -143,22 +157,28 @@ class Post(models.Model):
         ]
 
     def user_can_edit(self, user):
-        """Check if user can edit this post."""
-        return self.author == user or user.has_perm('app.can_edit_others')
+        """Check if user can edit this post. 'blog' is the app label."""
+        return self.author == user or user.has_perm('blog.can_edit_others')
 
 # views.py
-from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.views.generic import UpdateView
 
-class PostUpdateView(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
+class PostUpdateView(LoginRequiredMixin, UpdateView):
     model = Post
-    permission_required = 'app.can_edit_others'
-    raise_exception = True  # Return 403 instead of redirect
+    fields = ['title', 'content']  # never expose author/owner fields to the form
 
     def get_queryset(self):
-        """Only allow users to edit their own posts."""
+        """Authors edit their own posts; editors with the permission edit any.
+        Objects outside the queryset return 404, so other users' posts are not revealed."""
+        if self.request.user.has_perm('blog.can_edit_others'):
+            return Post.objects.all()
         return Post.objects.filter(author=self.request.user)
 ```
+
+Do not combine `PermissionRequiredMixin(permission_required='blog.can_edit_others')` with
+an owner-only queryset: authors without the permission get 403 on their own posts and
+editors with it still cannot reach anyone else's.
 
 ### Custom Permissions
 
@@ -210,7 +230,10 @@ class User(AbstractUser):
         return self.role == 'admin' or self.is_superuser
 
     def is_moderator(self):
-        return self.role in ['admin', 'moderator']
+        return self.role in ['admin', 'moderator'] or self.is_superuser
+
+# Never let `role` (or is_staff/is_superuser) be writable through registration or
+# profile forms/serializers: list writable fields explicitly, never `fields = '__all__'`.
 
 # Mixins
 class AdminRequiredMixin:
@@ -232,7 +255,8 @@ class AdminRequiredMixin:
 def get_user(username):
     return User.objects.get(username=username)  # Safe
 
-# GOOD: Using parameters with raw()
+# GOOD: Using parameters with raw(). Do not quote the placeholder ('%s' is wrong).
+# The same rule applies to cursor.execute(), RawSQL() and extra().
 def search_users(query):
     return User.objects.raw('SELECT * FROM users WHERE username = %s', [query])
 
@@ -278,9 +302,15 @@ User.objects.raw(
 {{ user_input|escape }}  {# Same as default #}
 {{ user_input|striptags }}  {# Remove all HTML tags #}
 
-{# JavaScript escaping #}
+{# Passing data to JavaScript: json_script, not string interpolation #}
+{{ user_data|json_script:"user-data" }}
 <script>
-    var username = {{ username|escapejs }};
+    const userData = JSON.parse(document.getElementById('user-data').textContent);
+</script>
+
+{# escapejs only escapes for use INSIDE a quoted JS string; unquoted it is injectable #}
+<script>
+    const username = "{{ username|escapejs }}";
 </script>
 ```
 
@@ -302,31 +332,21 @@ def render_good(user_input):
 from django.utils.html import format_html
 
 def greet_user(username):
-    return format_html('<span class="user">{}</span>', escape(username))
+    # format_html escapes its arguments itself
+    return format_html('<span class="user">{}</span>', username)
 ```
 
 ### HTTP Headers
 
 ```python
-# settings.py
+# settings.py: SecurityMiddleware and XFrameOptionsMiddleware already send these
 SECURE_CONTENT_TYPE_NOSNIFF = True  # Prevent MIME sniffing
 X_FRAME_OPTIONS = 'DENY'  # Prevent clickjacking
-
-# Custom middleware
-from django.conf import settings
-
-class SecurityHeaderMiddleware:
-    def __init__(self, get_response):
-        self.get_response = get_response
-
-    def __call__(self, request):
-        response = self.get_response(request)
-        response['X-Content-Type-Options'] = 'nosniff'
-        response['X-Frame-Options'] = 'DENY'
-        response['X-XSS-Protection'] = '1; mode=block'
-        response['Content-Security-Policy'] = "default-src 'self'"
-        return response
 ```
+
+No custom header middleware is needed for these. Do not add `X-XSS-Protection: 1; mode=block`:
+the browser filter it enabled was removed from modern browsers and could itself be abused; if
+the header is sent at all, use `0`. For CSP see below.
 
 ## CSRF Protection
 
@@ -375,12 +395,26 @@ fetch('/api/endpoint/', {
 ### Exempting Views (Use Carefully)
 
 ```python
-from django.views.decorators.csrf import csrf_exempt
+import hashlib
+import hmac
 
-@csrf_exempt  # Only use when absolutely necessary!
+from django.conf import settings
+from django.http import HttpResponseForbidden
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+@csrf_exempt  # Only for requests that carry no cookies, e.g. signed webhooks
+@require_POST
 def webhook_view(request):
-    # Webhook from external service
-    pass
+    # A csrf-exempt endpoint MUST authenticate the sender another way: verify the
+    # provider's signature (exact scheme from the provider's docs) with a constant-time
+    # compare, and reject old timestamps to stop replays.
+    signature = request.headers.get('X-Signature', '')
+    expected = hmac.new(settings.WEBHOOK_SECRET.encode(), request.body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        return HttpResponseForbidden()
+    # Process idempotently: providers retry, so deduplicate on the event id.
+    ...
 ```
 
 ## File Upload Security
@@ -426,8 +460,10 @@ class Document(models.Model):
         upload_to='documents/',
         validators=[validate_file_type, validate_file_size]
     )
-
 ```
+
+Model field validators run in `full_clean()`, ModelForms and DRF ModelSerializers, not on
+`Model.save()`: code that saves files directly must call the validators itself.
 
 For environments where installing libmagic is difficult (e.g., minimal containers),
 use the pure-Python `filetype` package as an alternative:
@@ -466,16 +502,16 @@ def validate_file_type(value):
 
 ```python
 # settings.py
-MEDIA_ROOT = '/var/www/media/'
-MEDIA_URL = '/media/'
-
-# Use a separate domain for media in production
-MEDIA_DOMAIN = 'https://media.example.com'
-
-# Don't serve user uploads directly
-# Use whitenoise or a CDN for static files
-# Use a separate server or S3 for media files
+MEDIA_ROOT = '/var/www/media/'          # outside the code tree, never executable
+MEDIA_URL = 'https://media.example.com/'  # a separate (cookie-less) domain for user uploads
 ```
+
+- Serve user uploads from a separate domain (or object storage) so an uploaded HTML/SVG
+  file cannot run script with the application's cookies; send `X-Content-Type-Options: nosniff`
+  and `Content-Disposition: attachment` for anything not meant to display inline.
+- Private files: do not put them under a public `MEDIA_URL`; serve them through a view that
+  checks permissions (e.g. with the web server's internal-redirect feature).
+- WhiteNoise is for static files only, not user uploads.
 
 ## API Security
 
@@ -491,8 +527,12 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': '100/day',
         'user': '1000/day',
-        'upload': '10/hour',
-    }
+        'upload': '10/hour',  # used by a ScopedRateThrottle with throttle_scope = 'upload'
+    },
+    # Behind a reverse proxy set this to the number of trusted proxies. When it is
+    # None, DRF identifies anonymous clients by the raw X-Forwarded-For header,
+    # which any client can forge to bypass anon throttles.
+    'NUM_PROXIES': 1,
 }
 
 # Custom throttle
@@ -507,13 +547,19 @@ class SustainedRateThrottle(UserRateThrottle):
     rate = '1000/day'
 ```
 
+DRF throttles live in the cache and are best-effort (concurrent requests can exceed them);
+they are not a brute-force defence on their own. Protect login and password reset with
+an account-level lockout or a dedicated limiter as well.
+
 ### Authentication for APIs
 
 ```python
 # settings.py
+# Enable only the schemes the API actually uses. SessionAuthentication enforces CSRF;
+# DRF's TokenAuthentication stores tokens unhashed and never expires them;
+# JWTAuthentication needs the djangorestframework-simplejwt package.
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ],
@@ -525,6 +571,7 @@ REST_FRAMEWORK = {
 # views.py
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
@@ -536,30 +583,21 @@ def protected_view(request):
 
 ### Content Security Policy
 
-```python
-# settings.py
-CSP_DEFAULT_SRC = "'self'"
-CSP_SCRIPT_SRC = "'self' https://cdn.example.com"
-CSP_STYLE_SRC = "'self' 'unsafe-inline'"
-CSP_IMG_SRC = "'self' data: https:"
-CSP_CONNECT_SRC = "'self' https://api.example.com"
+Django 6.0 ships CSP support (`django.middleware.csp.ContentSecurityPolicyMiddleware`
+with the `SECURE_CSP` / `SECURE_CSP_REPORT_ONLY` settings and nonce support); on older
+versions use the `django-csp` package, whose settings format changed in its 4.0 release
+(a `CONTENT_SECURITY_POLICY` dict instead of `CSP_*` names). Check the documentation of the
+version in use before copying settings. The policy itself:
 
-# Middleware
-class CSPMiddleware:
-    def __init__(self, get_response):
-        self.get_response = get_response
-
-    def __call__(self, request):
-        response = self.get_response(request)
-        response['Content-Security-Policy'] = (
-            f"default-src {CSP_DEFAULT_SRC}; "
-            f"script-src {CSP_SCRIPT_SRC}; "
-            f"style-src {CSP_STYLE_SRC}; "
-            f"img-src {CSP_IMG_SRC}; "
-            f"connect-src {CSP_CONNECT_SRC}"
-        )
-        return response
+```text
+default-src 'self'; script-src 'self' https://cdn.example.com; style-src 'self';
+img-src 'self' data:; connect-src 'self' https://api.example.com;
+frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
 ```
+
+- Deploy it first as report-only, read the reports, then enforce.
+- Avoid `'unsafe-inline'` for scripts (it defeats CSP against XSS); use nonces.
+- `img-src https:` allows images from any HTTPS host; list the hosts instead.
 
 ## Environment Variables
 
@@ -578,15 +616,20 @@ env = environ.Env(
 environ.Env.read_env()
 
 SECRET_KEY = env('DJANGO_SECRET_KEY')
-DATABASE_URL = env('DATABASE_URL')
+DATABASES = {'default': env.db('DATABASE_URL')}
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS')
+```
 
-# .env file (never commit this)
+```bash
+# .env (never commit it; add it to .gitignore; values below are placeholders)
 DEBUG=False
-SECRET_KEY=your-secret-key-here
-DATABASE_URL=postgresql://user:password@localhost:5432/dbname
+DJANGO_SECRET_KEY=<generated, never reused across environments>
+DATABASE_URL=postgresql://<user>:<password>@localhost:5432/<dbname>
 ALLOWED_HOSTS=example.com,www.example.com
 ```
+
+In production prefer secrets injected by the platform (environment, secret store) over a
+`.env` file on disk. Never print settings or the environment to logs or error pages.
 
 ## Logging Security Events
 
@@ -621,6 +664,9 @@ LOGGING = {
 }
 ```
 
+Never log request bodies, `Authorization`/`Cookie` headers, tokens or passwords; in
+production `DEBUG = False` also keeps settings out of error pages.
+
 ## Quick Security Checklist
 
 | Check | Description |
@@ -636,6 +682,7 @@ LOGGING = {
 | Rate limiting | Throttle API endpoints |
 | Security headers | CSP, X-Frame-Options, HSTS |
 | Logging | Log security events |
-| Updates | Keep Django and dependencies updated |
+| Updates | Keep Django and dependencies on supported releases |
+| `check --deploy` | `python manage.py check --deploy` passes with production settings |
 
 Remember: Security is a process, not a product. Regularly review and update your security practices.

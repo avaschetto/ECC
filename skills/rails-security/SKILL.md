@@ -36,6 +36,11 @@ Rails.application.configure do
 
   config.action_dispatch.cookies_same_site_protection = :lax
   config.log_level = :info
+
+  # request.remote_ip (used by rate_limit, logs, audit trails) only skips proxies listed
+  # here. Add the addresses of your own reverse proxies if they are not on private
+  # ranges; never trust a range that clients can reach directly.
+  # config.action_dispatch.trusted_proxies = ActionDispatch::RemoteIp::TRUSTED_PROXIES + [IPAddr.new("203.0.113.10")]
 end
 ```
 
@@ -206,7 +211,9 @@ User.where(email: params[:email])
 User.where("email = ?", params[:email])
 ```
 
-`order`, `pluck`, `group`, and `select` accept raw SQL and are not sanitized. Allowlist the
+`order`, `pluck`, `group`, and `select` accept SQL fragments. Since Rails 6.0, `order` and
+`pluck` reject strings that are not plain column references unless wrapped in `Arel.sql`,
+but `group`, `select` and anything wrapped in `Arel.sql` are passed through. Allowlist the
 input rather than escaping it:
 
 ```ruby
@@ -287,8 +294,10 @@ skip_before_action :verify_authenticity_token
 If an endpoint genuinely cannot carry the token — a third-party webhook, say — authenticate
 it another way (signature verification) and scope the exemption to that action alone.
 
-API-only controllers inheriting from `ActionController::API` have no cookie session, so CSRF
-does not apply; token or session-cookie APIs still need it.
+API-only controllers inheriting from `ActionController::API` include no CSRF protection.
+That is fine when clients authenticate with a token in a header (the browser never sends
+it automatically); an API that authenticates with a session cookie still needs CSRF
+protection or an equivalent (SameSite cookies plus an Origin check).
 
 ## File Uploads
 
@@ -331,9 +340,14 @@ is not yet in storage when model validations run — Active Storage uploads on s
 upload explicitly first, and attach only what passed:
 
 ```ruby
-# Form upload
+# Form upload: a rejected blob is already in storage, so purge it
 blob = ActiveStorage::Blob.create_and_upload!(io: params[:file], filename: params[:file].original_filename)
-document.file.attach(Uploads.verified!(blob))
+begin
+  document.file.attach(Uploads.verified!(blob))
+rescue Uploads::Rejected
+  blob.purge
+  raise
+end
 
 # Direct upload: the client already stored the object, so verify before the record
 # points at it.
@@ -394,6 +408,10 @@ class SessionsController < ApplicationController
 end
 ```
 
+`rate_limit` counts per `request.remote_ip` in the cache store by default: behind a proxy
+that is not in `trusted_proxies` every client shares the proxy's address, and a per-process
+memory cache counts per process only.
+
 Verify webhook signatures with a constant-time comparison:
 
 ```ruby
@@ -423,7 +441,9 @@ add_index :webhook_deliveries, %i[provider delivery_id], unique: true
 ```
 
 The job marks `processed_at` when it finishes. Jobs retry, so `perform` must be
-idempotent for the same reason. Requires a stable id in the signed body.
+idempotent for the same reason. Requires a stable id in the signed body. Use the exact
+signature scheme from the provider's documentation; most include a timestamp in the signed
+string, which you should check to reject replayed deliveries. Do not log the raw payload.
 
 Keep CORS narrow — never reflect an arbitrary origin alongside credentials:
 
