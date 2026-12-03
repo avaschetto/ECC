@@ -60,7 +60,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 
 ### CRITICAL -- Hook Rules
 
-- **Conditional hook call**: Hook inside `if`, `for`, `&&`, ternary, or after early return. `eslint-plugin-react-hooks` should already catch this; flag if the lint rule is disabled.
+- **Conditional hook call**: Hook inside `if`, `for`, `&&`, ternary, or after early return. `eslint-plugin-react-hooks` should already catch this; flag if the lint rule is disabled. Exception: React 19 `use()` may be called conditionally.
 - **Hook called outside a component or custom hook**: `useState` in a regular function.
 - **Mutating state directly**: `state.push(x)`, `obj.foo = 1` followed by `setObj(obj)`. Mutation does not trigger re-render and breaks `===` checks in memoized children.
 
@@ -77,15 +77,15 @@ You DO NOT refactor or rewrite code — you report findings only.
 - **Server-only import in Client Component**: `"use client"` file imports a module marked `"server-only"` or known DB client (Prisma client root, AWS SDK with secrets).
 - **`"use client"` propagation**: A file marked `"use client"` then imports a tree of components it does not need to make Client — the directive propagates.
 - **Sensitive data leaked via props**: Server Component passes a full user record (including hashed passwords, tokens) to a Client Component.
-- **Server Action without auth check**: `"use server"` function accessible without confirming the current user has authorization for the operation.
+- **Server Action without auth check**: `"use server"` function accessible without confirming the current user has authorization for the operation — including on the target record: an owner or record id taken from the form instead of the session is an IDOR, and writing the whole parsed object instead of an explicit field list is mass assignment.
 
 ### HIGH -- Accessibility
 
 - **Interactive element without keyboard reachability**: `<div onClick>` instead of `<button>`. Mouse-only interaction excludes keyboard and assistive-tech users.
 - **Form input without label**: `<input>` without an associated `<label htmlFor>` or `aria-label`/`aria-labelledby`.
 - **Missing `alt` on `<img>`**: Decorative images need `alt=""`, content images need a description.
-- **`target="_blank"` without `rel="noopener noreferrer"`**: Window opener hijack risk.
-- **Misuse of ARIA**: `aria-label` on non-interactive element, `role` overriding native semantics, missing `aria-controls` / `aria-expanded` on disclosure widgets.
+- **`target="_blank"` with `rel="opener"`, or without `rel="noopener"` when old browsers are supported**: Window opener hijack risk. Current browsers already imply `noopener` for `target="_blank"`; add `noreferrer` only if the referrer must be hidden.
+- **Misuse of ARIA**: `aria-label` on an element that cannot carry an accessible name (a generic `div`/`span` without a role; landmarks and interactive elements may carry it), `role` overriding native semantics, missing `aria-controls` / `aria-expanded` on disclosure widgets.
 - **Heading order violation**: Skipping levels (`<h1>` then `<h3>`).
 - **Color used as sole indicator**: Errors signaled only by red text without an icon or text label.
 
@@ -122,14 +122,14 @@ You DO NOT refactor or rewrite code — you report findings only.
 
 ```bash
 # Required
-npx eslint . --ext .tsx,.jsx                          # ensure eslint-plugin-react-hooks is configured
+npx --no-install eslint .                             # ensure eslint-plugin-react-hooks is configured (flat config selects files; --ext was removed in ESLint 9)
 npm run typecheck --if-present                        # respect project's canonical command
-tsc --noEmit -p <tsconfig>                            # fallback if no script
+npx --no-install tsc --noEmit -p <tsconfig>           # fallback if no script
 
 # Useful
-npx eslint . --ext .tsx,.jsx --rule 'react-hooks/exhaustive-deps: error'
-npx eslint . --rule 'jsx-a11y/alt-text: error' --rule 'jsx-a11y/anchor-is-valid: error'
-npx prettier --check .
+npx --no-install eslint . --rule 'react-hooks/exhaustive-deps: error'
+npx --no-install eslint . --rule 'jsx-a11y/alt-text: error' --rule 'jsx-a11y/anchor-is-valid: error'
+npx --no-install prettier --check .
 npm audit                                             # supply-chain advisories
 ```
 

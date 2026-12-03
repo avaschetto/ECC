@@ -7,20 +7,20 @@ metadata:
 
 # Next.js and Turbopack
 
-Next.js 16+ uses Turbopack by default for local development: an incremental bundler written in Rust that significantly speeds up dev startup and hot updates.
+Next.js 16+ uses Turbopack by default for both `next dev` and `next build`: an incremental bundler written in Rust that significantly speeds up dev startup and hot updates.
 
 ## When to Use
 
 - **Turbopack (default dev)**: Use for day-to-day development. Faster cold start and HMR, especially in large apps.
-- **Webpack (legacy dev)**: Use only if you hit a Turbopack bug or rely on a webpack-only plugin in dev. Disable with `--webpack` (or `--no-turbopack` depending on your Next.js version; check the docs for your release).
-- **Production**: Production build behavior (`next build`) may use Turbopack or webpack depending on Next.js version; check the official Next.js docs for your version.
+- **Webpack (opt-out)**: Use only if you hit a Turbopack bug or rely on a webpack-only plugin or a custom `webpack()` config, which Turbopack does not apply. In Next.js 16+ opt out with the `--webpack` flag (`next dev --webpack`, `next build --webpack`).
+- **Production**: In Next.js 16+ `next build` also uses Turbopack by default. In Next.js 15, Turbopack was opt-in for dev (`next dev --turbopack`) and production builds used webpack by default (Turbopack builds were experimental there).
 
 Use when: developing or debugging Next.js 16+ apps, diagnosing slow dev startup or HMR, or optimizing production bundles.
 
 ## How It Works
 
 - **Turbopack**: Incremental bundler for Next.js dev. Uses file-system caching so restarts are much faster (e.g. 5–14x on large projects).
-- **Default in dev**: From Next.js 16, `next dev` runs with Turbopack unless disabled.
+- **Default**: From Next.js 16, `next dev` and `next build` run with Turbopack unless `--webpack` is passed.
 - **File-system caching**: Restarts reuse previous work; cache is typically under `.next`; no extra config needed for basic use.
 - **Bundle Analyzer (Next.js 16.1+)**: Experimental Bundle Analyzer to inspect output and find heavy dependencies; enable via config or experimental flag (see Next.js docs for your version).
 

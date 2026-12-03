@@ -47,11 +47,11 @@ features/
 
 ### Navigation: validate route params
 
-Deep links and dynamic routes deliver untrusted strings. Validate them with Zod before use.
+Deep links and dynamic routes deliver untrusted strings. Validate them with Zod before use, and redirect declaratively: calling `router.replace()` while rendering is a side effect in the render body.
 
 ```tsx
 // app/user/[id].tsx
-import { useLocalSearchParams, router } from 'expo-router'
+import { Redirect, useLocalSearchParams } from 'expo-router'
 import { z } from 'zod'
 import { UserProfile } from '@/features/user/UserProfile'
 
@@ -59,10 +59,7 @@ const Params = z.object({ id: z.string().uuid() })
 
 export default function UserRoute() {
   const parsed = Params.safeParse(useLocalSearchParams())
-  if (!parsed.success) {
-    router.replace('/not-found')
-    return null
-  }
+  if (!parsed.success) return <Redirect href="/not-found" />
   return <UserProfile userId={parsed.data.id} />
 }
 ```
@@ -142,7 +139,7 @@ const styles = StyleSheet.create({ card: { padding: 16, borderRadius: 16, backgr
 
 ### Native APIs: wrap in hooks, clean up effects
 
-Keep Expo SDK calls and subscriptions inside `use*` hooks, not in JSX. Always clean up.
+Keep Expo SDK calls and subscriptions inside `use*` hooks, not in JSX. Always clean up, and handle errors: `getCurrentPositionAsync` rejects when location services are off or the request times out.
 
 ```tsx
 import { useEffect, useState } from 'react'
@@ -152,6 +149,7 @@ type LocationState =
   | { status: 'loading' }
   | { status: 'denied' }
   | { status: 'granted'; coords: Location.LocationObjectCoords }
+  | { status: 'error'; message: string }
 
 export function useCurrentLocation() {
   // Track status, not just coords — so the UI can tell "still loading" apart
@@ -161,13 +159,18 @@ export function useCurrentLocation() {
   useEffect(() => {
     let active = true
     ;(async () => {
-      const { status } = await Location.requestForegroundPermissionsAsync()
-      if (status !== 'granted') {
-        if (active) setState({ status: 'denied' })
-        return
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync()
+        if (status !== 'granted') {
+          if (active) setState({ status: 'denied' })
+          return
+        }
+        const pos = await Location.getCurrentPositionAsync({})
+        if (active) setState({ status: 'granted', coords: pos.coords })
+      } catch (e) {
+        // without this the hook stays in 'loading' forever
+        if (active) setState({ status: 'error', message: e instanceof Error ? e.message : String(e) })
       }
-      const pos = await Location.getCurrentPositionAsync({})
-      if (active) setState({ status: 'granted', coords: pos.coords })
     })()
     return () => { active = false }   // ignore stale result after unmount
   }, [])

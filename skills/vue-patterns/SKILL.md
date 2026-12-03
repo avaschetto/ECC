@@ -44,7 +44,7 @@ src/
 
 | Convention | When to Use |
 |-----------|-------------|
-| `PascalCase.vue` | All components (enforced by `vue/multi-word-component-names`) |
+| `PascalCase.vue` | All components, with multi-word names (`vue/multi-word-component-names` enforces multi-word names, not casing) |
 | `useCamelCase.ts` | Composables |
 | `camelCase.ts` | Utilities, API clients, types |
 | `kebab-case` directories | Route segments, feature folders |
@@ -176,6 +176,7 @@ Composables replace Vue 2 mixins entirely:
 export const useCartStore = defineStore("cart", () => {
   const items = ref<CartItem[]>([]);
   const isLoading = ref(false);
+  const error = ref<Error | null>(null);
 
   const totalPrice = computed(() =>
     items.value.reduce((sum, i) => sum + i.price * i.quantity, 0)
@@ -186,17 +187,21 @@ export const useCartStore = defineStore("cart", () => {
 
   async function addItem(productId: string) {
     isLoading.value = true;
+    error.value = null;
     try {
       const item = await fetchProduct(productId);
       const existing = items.value.find(i => i.id === item.id);
       if (existing) existing.quantity++;
       else items.value.push({ ...item, quantity: 1 });
+    } catch (e) {
+      error.value = e as Error; // expose to the UI, then rethrow for the caller
+      throw e;
     } finally {
       isLoading.value = false;
     }
   }
 
-  return { items, isLoading, totalPrice, itemCount, addItem };
+  return { items, isLoading, error, totalPrice, itemCount, addItem };
 });
 ```
 
@@ -261,7 +266,7 @@ watch(id, (newId) => fetchItem(newId));
 <!-- v-for with stable keys -->
 <div v-for="item in items" :key="item.id">{{ item.name }}</div>
 
-<!-- Computed filtered list (not v-if + v-for on same element) -->
+<!-- Computed filtered list (not v-if + v-for on same element: in Vue 3 v-if runs first and cannot see the item) -->
 <div v-for="item in activeItems" :key="item.id">{{ item.name }}</div>
 
 <!-- Event handling -->
@@ -331,7 +336,7 @@ Nuxt auto-imports `ref`, `computed`, `watch`, `useFetch`, `useAsyncData`, etc. U
 
 ```ts
 const { data: user, pending, error, refresh } = await useAsyncData(
-  "user", // unique key for caching
+  `user-${id}`, // unique key: include every parameter the request depends on
   () => $fetch(`/api/users/${id}`),
 );
 
@@ -452,7 +457,7 @@ const AsyncComp = defineAsyncComponent({
 |-------------|---------------|---------|
 | Destructuring `defineProps()` (Vue < 3.5) | Captures snapshot, loses reactivity | Access via `props.xxx` or use `toRefs()` |
 | `watch()` on destructured prop (Vue 3.5+) | Compile-time error — destructured props can't be watched directly | Use getter wrapper: `watch(() => count, ...)` |
-| `v-if` + `v-for` on same element | Ambiguous execution order | Use computed filtered array |
+| `v-if` + `v-for` on same element | In Vue 3 `v-if` is evaluated first and cannot access the `v-for` item | Use computed filtered array or `<template v-for>` + inner `v-if` |
 | `v-for` key = index | Broken state on reorder | Use stable database IDs |
 | Mutating props | Violates one-way data flow | Emit events or use `v-model` |
 | `v-html` with user content | XSS vulnerability | Sanitize with DOMPurify |

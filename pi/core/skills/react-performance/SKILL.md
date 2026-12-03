@@ -101,6 +101,8 @@ if (profile.private) return null;
 const [user, posts] = await Promise.all([userP, postsP]);
 ```
 
+Attach handling to every promise you start: if `userP` rejects while the function returns early, the rejection is unhandled (plain Node.js 15+ terminates the process on an unhandled rejection by default). Await it on every path or add `.catch()`.
+
 ### Suspense for streaming
 
 Push `<Suspense>` boundaries close to the data so the page paints what it can while slower sub-trees stream in. The trade-off: layout shift when content arrives — reserve space (skeleton or `min-height`).
@@ -130,7 +132,7 @@ export default async function Page() {
 
 ### Direct imports, not barrels
 
-Barrel `index.ts` files force the bundler to walk the entire module graph even when tree-shaking removes most of it. Direct imports save 200-800ms of first-load JS in many real-world apps.
+Barrel `index.ts` files that re-export many modules force the dev server, test runner, and bundler to load every re-exported module even when you import one symbol, and can pull extra code into a chunk when a module has side effects. Confirm with the bundle analyzer and dev-server timings before and after.
 
 ```ts
 // INCORRECT
@@ -147,7 +149,8 @@ Next.js 13.5+ has [Optimize Package Imports](https://nextjs.org/docs/app/api-ref
 ### Statically analyzable paths
 
 ```ts
-// INCORRECT — defeats bundler/trace analysis
+// INCORRECT — bundlers create a chunk for EVERY file matching the pattern,
+// and user input can select any of them
 const mod = await import(`./pages/${name}`);
 
 // CORRECT — explicit per branch
@@ -161,7 +164,7 @@ import dynamic from "next/dynamic";
 
 const HeavyChart = dynamic(() => import("./HeavyChart"), {
   loading: () => <Skeleton />,
-  ssr: false, // when client-only
+  ssr: false, // when client-only; allowed only in a Client Component ("use client") — Next.js 15+ rejects it in Server Components
 });
 ```
 
@@ -240,18 +243,24 @@ Module state on the server is shared across all requests — a race condition be
 
 Only serialize what the Client needs. Strip fields, paginate, project columns at the DB layer.
 
-### Parallelize nested fetches with Promise.all per item
+### Avoid N+1, even in parallel
 
 ```ts
+// INCORRECT — one query per user, all fired at once with no concurrency limit
 const users = await getUsers();
 const enriched = await Promise.all(
   users.map(async (u) => ({ ...u, posts: await getPostsFor(u.id) })),
 );
+
+// CORRECT — one query (join / include / WHERE author_id IN (...)), group in memory
+const usersWithPosts = await db.user.findMany({ include: { posts: true } });
 ```
+
+When per-item remote calls are unavoidable (a third-party API), bound the concurrency (for example with `p-limit`) instead of `Promise.all` over an unbounded array.
 
 ### Use `after()` for non-blocking work
 
-Next.js 15 `after()` runs work after the response is sent — logging, cache warming, analytics.
+Next.js `after()` (stable from 15.1; `unstable_after` in 15.0) runs work after the response is sent — logging, cache warming, analytics.
 
 ```ts
 import { after } from "next/server";
@@ -277,9 +286,17 @@ useEffect(() => {
   return () => window.removeEventListener("scroll", handler);
 }, []);
 
-// CORRECT — single shared listener via a hook + global subject
-const useScroll = createScrollHook(); // singleton subject under the hood
+// CORRECT — subscribe through useSyncExternalStore and share the value
+function subscribe(cb: () => void) {
+  window.addEventListener("scroll", cb, { passive: true });
+  return () => window.removeEventListener("scroll", cb);
+}
+export function useScrollY() {
+  return useSyncExternalStore(subscribe, () => window.scrollY, () => 0); // last arg: server snapshot
+}
 ```
+
+React attaches one listener per subscribing component here; for many subscribers, keep a module-level set of callbacks behind a single `window` listener.
 
 ### Passive listeners for scroll
 
@@ -465,7 +482,7 @@ Use ONLY for known-divergent leaf nodes — never on a tree containing other chi
 
 ### `<Activity>` for show/hide instead of mount/unmount
 
-React 19 `<Activity mode="visible|hidden">` keeps tree state and effects mounted but hides — cheaper than unmount/remount for tabs and accordions.
+React 19.2 `<Activity mode="visible|hidden">` hides a subtree while preserving its state and DOM, and **unmounts its effects** (runs their cleanup) until it becomes visible again — cheaper than unmount/remount for tabs and accordions, and subscriptions in hidden content do not keep running.
 
 ### Ternary over `&&` for conditional render
 
@@ -491,7 +508,7 @@ preconnect("https://api.example.com");
 
 ### `defer` / `async` on `<script>` tags
 
-`defer` for ordered execution after DOMContentLoaded; `async` for fire-and-forget.
+`defer` scripts run in document order after parsing completes and before `DOMContentLoaded`; `async` scripts run as soon as they download, in no guaranteed order.
 
 ## 7. JavaScript Performance (LOW-MEDIUM)
 
@@ -514,7 +531,7 @@ preconnect("https://api.example.com");
 
 ### `useEffectEvent` deps
 
-Values from `useEffectEvent` are stable — do NOT add them to effect deps.
+Do NOT add functions returned by `useEffectEvent` to effect deps. They are not stable (their identity changes on every render, by design); the lint rule knows to leave them out. Call them only from inside effects.
 
 ### Event handler refs
 
@@ -522,7 +539,7 @@ For stable callbacks passed to memoized children:
 
 ```tsx
 const handlerRef = useRef(handler);
-useEffect(() => { handlerRef.current = handler; });
+useLayoutEffect(() => { handlerRef.current = handler; }); // after commit, before children's passive effects run
 const stable = useCallback((arg) => handlerRef.current(arg), []);
 ```
 
@@ -535,17 +552,19 @@ For module-level singletons (telemetry, logger), guard with a module-scope flag 
 ```tsx
 function useLatest<T>(value: T) {
   const ref = useRef(value);
-  ref.current = value;
+  useLayoutEffect(() => { ref.current = value; }); // never write ref.current during render
   return ref;
 }
 ```
+
+Writing `ref.current` in the render body (the common `useLatest` snippet) is forbidden by the React docs: renders can be discarded or repeated under concurrent rendering, and React Compiler assumes render is pure.
 
 ## Automated Tools
 
 Many of these rules are now automated:
 
 - **Next.js 13.5+ Optimize Package Imports** — barrel import optimization
-- **React Compiler** (RFC, in canary) — auto-memoization
+- **React Compiler** (stable since 1.0) — auto-memoization
 - **Turbopack** — faster builds, better tree-shaking
 - **Bundle Analyzer** (`@next/bundle-analyzer`) — visualize first-load JS
 

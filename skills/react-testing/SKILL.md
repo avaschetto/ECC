@@ -44,7 +44,7 @@ A test should NOT:
 | **Playwright Component Testing** | Real browser engine needed | Use when JSDOM lacks the required feature |
 | **Cypress Component Testing** | Real browser, Cypress already in use | Alternative to Playwright CT |
 
-Pick one. Do not run RTL + Vitest AND Playwright CT in the same repo unless you have a clear lane separation.
+Pick one runner for component tests (Vitest or Jest). Adding Playwright or Cypress Component Testing next to it is fine only with a clear lane separation (see the decision boundary below).
 
 ## Query Priority
 
@@ -123,7 +123,8 @@ export const handlers = [
     HttpResponse.json({ id: params.id, name: "Alice" }),
   ),
   http.post("/api/users", async ({ request }) => {
-    const body = await request.json();
+    // request.json() is typed as DefaultBodyType (includes string/number/null); narrow before spreading
+    const body = (await request.json()) as Record<string, unknown>;
     return HttpResponse.json({ id: "new-id", ...body }, { status: 201 });
   }),
 ];
@@ -155,7 +156,7 @@ Wrap providers once in a `test-utils.tsx`:
 
 ```tsx
 // test-utils.tsx
-import { render, RenderOptions } from "@testing-library/react";
+import { render, type RenderOptions } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 export function renderWithProviders(
@@ -179,7 +180,7 @@ export function renderWithProviders(
 export * from "@testing-library/react";
 ```
 
-Then `import { renderWithProviders, screen } from "test-utils"` in every test file.
+Then `import { renderWithProviders, screen } from "test-utils"` in every test file. The bare `"test-utils"` specifier needs a path alias (`resolve.alias` in the Vitest/Vite config or `moduleNameMapper` in Jest, plus `paths` in `tsconfig.json`); otherwise use a relative import.
 
 ## Custom Hook Testing
 
@@ -227,7 +228,8 @@ test("useUser fetches user data", async () => {
 ## Accessibility Assertions
 
 ```tsx
-import { axe, toHaveNoViolations } from "jest-axe"; // or vitest-axe
+// jest-axe (Jest). vitest-axe exports its matchers from a different path; see its README for the setup.
+import { axe, toHaveNoViolations } from "jest-axe";
 expect.extend(toHaveNoViolations);
 
 test("UserCard has no a11y violations", async () => {
@@ -240,9 +242,10 @@ Run axe in component tests for every interactive component. Catches:
 
 - Missing labels on form inputs
 - Invalid ARIA usage
-- Poor color contrast (limited — JSDOM has no real CSS engine, so this works for inline styles only; visual contrast belongs in Playwright)
 - Missing alt text on images
 - Heading order violations
+
+It does **not** check color contrast: JSDOM has no layout or computed colors, and `jest-axe` disables the `color-contrast` rule for that reason. Check contrast in a real browser (Playwright with `@axe-core/playwright`).
 
 Cross-link: [skills/accessibility/SKILL.md](../accessibility/SKILL.md) for the broader a11y testing playbook.
 
@@ -315,7 +318,7 @@ test: {
 - Mocking child components by default — tests the integration, not isolation. Mock only when the child has heavy side effects
 - Ignoring `act()` warnings — they signal real bugs (state update after unmount, missing async wrapping)
 - Sharing mutable state across tests — flakes when test order changes
-- Tests that pass with `it.skip()` removed — your test does not actually assert what you think
+- Tests that still pass when the implementation is broken — your test does not actually assert what you think. Check a new test by breaking the code it covers (or reverting the fix) and watching it fail
 
 ## TDD Workflow
 

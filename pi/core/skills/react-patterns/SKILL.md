@@ -55,7 +55,7 @@ React has no inheritance model for components. Compose with `children`, render p
 
 See [rules/react/hooks.md](../../rules/react/hooks.md) for the full ruleset. Highlights:
 
-- Top-level only, never conditional
+- Top-level only, never conditional (exception: React 19 `use()` may be called conditionally)
 - Cleanup every subscription, interval, listener
 - Functional updater (`setX(prev => prev + 1)`) when new state depends on old
 - Default position: do not memoize — add `useMemo`/`useCallback` only when a profiler or a dependency chain proves it matters
@@ -84,16 +84,25 @@ Most pages do not need context or a global store. Resist abstraction until dupli
 
 ## Server / Client Components (RSC)
 
+The two components below live in **two separate files**: `"use client"` only has effect as the first statement of a module.
+
 ```tsx
-// Server Component - default, async, never ships JS for itself
-export default async function ProductPage({ params }: { params: { id: string } }) {
-  const product = await db.product.findUnique({ where: { id: params.id } });
+// app/products/[id]/page.tsx — Server Component (default), async, never ships JS for itself
+// Next.js 15+: params is a Promise
+export default async function ProductPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const product = await db.product.findUnique({ where: { id } });
   if (!product) notFound();
   return <ProductView product={product} />;
 }
+```
 
-// Client Component - opt in with "use client"
+```tsx
+// app/products/[id]/AddToCartButton.tsx — Client Component, opt in with "use client"
 "use client";
+import { useTransition } from "react";
+import { addToCart } from "./actions"; // "use server" module
+
 export function AddToCartButton({ productId }: { productId: string }) {
   const [pending, startTransition] = useTransition();
   return (
@@ -131,25 +140,43 @@ Boundaries:
 
 ### React 19 form actions (preferred for new code)
 
-```tsx
-"use client";
-import { useActionState } from "react";
+Every `"use server"` function is a public endpoint: anyone can call it with any arguments. Authenticate, authorize, validate, and write only an explicit list of fields; take the record owner from the session, never from the form. Server Actions cannot be defined inline in a Client Component, so they go in a module whose first line is `"use server"`.
 
-const initial = { error: null as string | null };
+```ts
+// app/profile/actions.ts
+"use server";
+import { z } from "zod";
 
-async function updateUserAction(_prev: typeof initial, formData: FormData) {
-  "use server";
-  const parsed = UserSchema.safeParse(Object.fromEntries(formData));
+const ProfileInput = z.object({ name: z.string().trim().min(1).max(100) });
+export type ProfileState = { error: string | null };
+
+export async function updateProfileAction(_prev: ProfileState, formData: FormData): Promise<ProfileState> {
+  const session = await getSession();
+  if (!session?.user) return { error: "Not signed in" };
+  const parsed = ProfileInput.safeParse({ name: formData.get("name") });
   if (!parsed.success) return { error: "Invalid input" };
-  await db.user.update({ where: { id: parsed.data.id }, data: parsed.data });
+  await db.user.update({
+    where: { id: session.user.id },   // owner from the session, not from the form
+    data: { name: parsed.data.name }, // explicit allowlist of writable fields
+  });
   return { error: null };
 }
+```
 
-export function UserForm() {
-  const [state, formAction, pending] = useActionState(updateUserAction, initial);
+```tsx
+// app/profile/ProfileForm.tsx
+"use client";
+import { useActionState } from "react";
+import { updateProfileAction, type ProfileState } from "./actions";
+
+const initial: ProfileState = { error: null };
+
+export function ProfileForm() {
+  const [state, formAction, pending] = useActionState(updateProfileAction, initial);
   return (
     <form action={formAction}>
-      <input name="name" required />
+      <label htmlFor="name">Name</label>
+      <input id="name" name="name" required />
       <button type="submit" disabled={pending}>Save</button>
       {state.error && <p role="alert">{state.error}</p>}
     </form>
@@ -260,7 +287,7 @@ This skill is router-agnostic. The patterns above work with React Router, TanSta
 ## Out of Scope (Pointer Sections)
 
 - **Next.js specifics**: App Router data loading, Route Handlers, Middleware, Parallel Routes — separate concern, use Next.js docs
-- **React Native**: Platform-specific patterns differ enough to warrant a separate `react-native-patterns` skill (not present yet)
+- **React Native**: Platform-specific patterns differ enough to warrant a separate skill — see [react-native-patterns](../react-native-patterns/SKILL.md)
 - **Remix**: Loader/action conventions overlap with RSC but follow Remix docs
 
 ## Related
@@ -303,6 +330,8 @@ function SearchBox() {
 
 ### Optimistic UI with React 19 `useOptimistic`
 
+The optimistic value lives only while the action is pending. When it ends, React shows `messages` again, so the real data must be refreshed by then (a Server Action that revalidates, a router refresh, or a parent that updates the prop); otherwise the new message disappears.
+
 ```tsx
 "use client";
 import { useOptimistic } from "react";
@@ -315,7 +344,7 @@ export function MessageList({ messages }: { messages: Message[] }) {
 
   async function send(formData: FormData) {
     const text = String(formData.get("text"));
-    addOptimistic({ id: "pending", text, sender: "me" });
+    addOptimistic({ id: `pending-${crypto.randomUUID()}`, text, sender: "me" }); // unique key per send
     await saveMessage(text);
   }
 

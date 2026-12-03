@@ -50,11 +50,10 @@ test -f webpack.config.js -o -f webpack.config.ts                   # webpack
 ## Diagnostic Commands
 
 ```bash
-# Run the project's build script first — respect what's configured
-npm run build --if-present
-pnpm build 2>/dev/null
-yarn build 2>/dev/null
-bun run build 2>/dev/null
+# Run the project's build script first, with the package manager the lockfile indicates
+# (package-lock.json -> npm, pnpm-lock.yaml -> pnpm, yarn.lock -> yarn, bun.lock -> bun).
+# Do not chain several managers with 2>/dev/null: that runs the build repeatedly and hides the real error.
+npm run build --if-present          # or: pnpm build / yarn build / bun run build
 
 # Typecheck independently of the bundler — only when TypeScript is configured
 # (skips cleanly for JavaScript-only projects)
@@ -95,7 +94,7 @@ bun build ./src/index.tsx --outdir=dist
 | `JSX element type 'X' does not have any construct or call signatures` | Wrong type for a component prop | Confirm the import is the component, not a default-vs-named mismatch |
 | `Module '"react"' has no exported member 'X'` | Targeting wrong React version's types | Match `@types/react` major to installed `react` |
 | `Unexpected token '<'` | Loader/transformer missing | Add `@vitejs/plugin-react`, `babel-loader` with `@babel/preset-react`, or equivalent |
-| `JSX must have one parent element` | Adjacent JSX siblings | Wrap in fragment `<>...</>` |
+| `JSX expressions must have one parent element` | Adjacent JSX siblings | Wrap in fragment `<>...</>` |
 
 ### tsconfig
 
@@ -120,7 +119,7 @@ bun build ./src/index.tsx --outdir=dist
 |---|---|
 | `You're importing a component that needs useState` | Add `"use client"` to the file's first line OR move the hook to a Client Component child |
 | `Module not found: Can't resolve 'fs'` in a client file | The file is being bundled for the client; `fs` is server-only — REMOVE the `fs` import or move the logic into a Server Component / API route |
-| `Error: Functions cannot be passed directly to Client Components` | Wrap the function in a Server Action (`"use server"`) and pass that |
+| `Error: Functions cannot be passed directly to Client Components` | Move the function into the Client Component. Turn it into a Server Action (`"use server"`) only if it is meant to be a server mutation, and then with authentication, authorization, and input validation — a Server Action is a public endpoint. Report that case before changing it |
 | `Hydration failed because the initial UI does not match` | Server render and client render diverge — usually `Date.now()`, `Math.random()`, `typeof window`, `localStorage` access during render. Move to `useEffect`. |
 
 #### webpack
@@ -145,7 +144,7 @@ Cause: Server-rendered HTML != client-rendered HTML on first render.
 Common triggers:
 
 1. **Non-deterministic values during render**: `Date.now()`, `Math.random()`, `new Date().toLocaleString()`. Move to `useEffect` and render placeholder initially.
-2. **Browser-only API access**: `window`, `document`, `localStorage`, `navigator`. Gate with `typeof window !== 'undefined'` for trivial cases, or `useEffect` for component state.
+2. **Browser-only API access**: `window`, `document`, `localStorage`, `navigator`. A `typeof window !== 'undefined'` branch during render **causes** a mismatch (server and client take different branches); read these APIs in `useEffect` (or `useSyncExternalStore` with a server snapshot) and render a placeholder first.
 3. **Stylesheet flicker**: CSS-in-JS libs without SSR setup (`styled-components` requires `ServerStyleSheet`, `emotion` requires `extractCritical`).
 4. **Invalid HTML nesting**: `<p>` containing `<div>`, `<a>` inside `<a>`. Browsers auto-correct, React does not.
 5. **Different content based on user agent**: Move to `useEffect` for client-only branches.
@@ -154,7 +153,7 @@ Common triggers:
 
 | Error | Fix |
 |---|---|
-| `Invalid hook call. Hooks can only be called inside of the body of a function component` | Multiple React copies in `node_modules`. Run `npm ls react` — should show exactly one. Use `resolutions`/`overrides` in `package.json` to dedupe. |
+| `Invalid hook call. Hooks can only be called inside of the body of a function component` | One of three causes: mismatched `react`/`react-dom` versions, a hook called outside a component or custom hook, or multiple React copies in `node_modules`. Run `npm ls react react-dom` — each should show exactly one version. For duplicates, use `resolutions`/`overrides` in `package.json` to dedupe. |
 | `Element type is invalid: expected a string or class/function but got: undefined` | Default vs named import mismatch. Check the component's export style. |
 | `Functions are not valid as a React child` | A function reference is passed where a component or value is expected. Add `()` or wrap in JSX. |
 
@@ -163,7 +162,7 @@ Common triggers:
 ```bash
 npm ls react                       # check for duplicates
 npm ls @types/react                # check version alignment
-npm dedupe                         # consolidate duplicates
+npm dedupe                         # consolidate duplicates (rewrites node_modules and the lockfile)
 # Only when `npm ls react` reports duplicates or a version mismatch with `@types/react`.
 # Upgrade react and react-dom as a pair (matching the major already in use) — never independently.
 # Replace <major> with the project's React major (17 / 18 / 19); jumping majors is a separate, deliberate change.
@@ -174,9 +173,10 @@ When a library throws on hook usage, it almost always means React is duplicated.
 
 ### Tailwind / PostCSS
 
-- Missing `tailwind.config.js` content array entries -> no styles output
-- `@tailwind base; @tailwind components; @tailwind utilities;` missing from CSS entry
-- PostCSS plugin order: `tailwindcss` must precede `autoprefixer`
+Check the installed Tailwind major first: v3 configuration applied to v4 (or the reverse) is a common cause of "no styles".
+
+- **v3**: missing `tailwind.config.js` content array entries -> no styles output; `@tailwind base; @tailwind components; @tailwind utilities;` missing from CSS entry; PostCSS plugin order: `tailwindcss` must precede `autoprefixer`
+- **v4**: the CSS entry uses `@import "tailwindcss";`; the PostCSS plugin is `@tailwindcss/postcss` (or use `@tailwindcss/vite`); sources are detected automatically, extra paths via `@source`; `autoprefixer` is not needed
 
 ## Key Principles
 

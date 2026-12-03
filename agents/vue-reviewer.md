@@ -73,7 +73,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 ### HIGH — Composables
 
 - **Composable with side effects in module scope**: Initializing state, starting timers, or subscribing outside `setup` / component lifecycle means the side effect persists across component instances.
-- **Missing cleanup**: `watch`, `watchEffect`, event listeners, intervals, and fetch requests inside composables must clean up in the returned teardown function or via `onUnmounted`.
+- **Missing cleanup**: event listeners, intervals, and in-flight requests started in a composable must be cleaned up via `onUnmounted`/`onScopeDispose` or the watcher's `onCleanup` (`onWatcherCleanup` in 3.5+). Watchers created synchronously in `setup` stop automatically; watchers created asynchronously (after an `await`, in a callback) must be stopped manually.
 - **Composable receiving reactive state but storing a snapshot**: Accepting a `ref` parameter but reading `.value` once and storing the unwrapped value — changes to the source won't propagate.
 - **Composable returning non-reactive data**: Plain objects or primitives that should use `ref()`/`reactive()`/`computed()` so consumers stay reactive.
 - **Composable not prefixed `use`**: Breaks lint detection and the Vue convention — rename to `useFoo`.
@@ -82,7 +82,7 @@ You DO NOT refactor or rewrite code — you report findings only.
 
 - **`v-for` without `:key`**: Vue can't track identity, causing incorrect DOM reuse and state mismatches on re-render.
 - **`v-for` with `key={index}`**: Reordering, insertion, or deletion attaches state/children to the wrong row. Use stable database IDs.
-- **`v-if` + `v-for` on the same element**: `v-if` evaluates per-item before `v-for` iterates; the condition runs on item, not on iteration. Almost always a logic error. Use `<template v-for>` + inner `v-if` or a computed filtered list.
+- **`v-if` + `v-for` on the same element**: in Vue 3 `v-if` has higher precedence and is evaluated before `v-for`, so the condition cannot access the item variable (error or wrong logic). Use `<template v-for>` + inner `v-if` or a computed filtered list.
 - **`v-model` bound to a computed without a setter**: User input silently ignored — must provide both `get` and `set`, or bind to a writable ref.
 - **`v-bind="$attrs"` without `inheritAttrs: false`**: Attributes silently applied to both the root element and the forwarded target. Must disable inheritance explicitly.
 
@@ -97,8 +97,8 @@ You DO NOT refactor or rewrite code — you report findings only.
 ### HIGH — Vue Router
 
 - **Route guards (beforeEnter, beforeEach) returning `false` without navigation alternative**: User is stuck — must redirect or show a reason.
-- **Missing `scrollBehavior` when navigating to a non-top position**: Without it, the page jumps to top unconditionally.
-- **`useRoute().params` destructured at setup top-level**: Params change on route navigation within the same component — destructuring captures one snapshot. Access via `toRefs(useRoute().params)` or `computed()`.
+- **Missing `scrollBehavior` where the UX needs it**: Without it, Vue Router does not manage scroll at all: no scroll-to-top on navigation and no position restore on back/forward.
+- **`useRoute().params` destructured at setup top-level**: Params change on route navigation within the same component — destructuring captures one snapshot, and so does `toRefs(route.params)` (the `params` object is replaced on navigation). Use `computed(() => route.params.id)` or `watch(() => route.params.id, ...)`.
 - **Lazy-loaded routes missing error/loading components**: Chunky bundle split without fallback — show fallback UI.
 
 ### HIGH — State Management (Pinia)
@@ -110,15 +110,15 @@ You DO NOT refactor or rewrite code — you report findings only.
 
 ### HIGH — SSR (Nuxt-specific)
 
-- **Browser-only API used without `process.client` guard or `onMounted`**: `window`, `document`, `localStorage` crash the server build.
-- **`useAsyncData` / `useFetch` without `key`**: Duplicate server requests, broken cache deduplication.
+- **Browser-only API used without an `import.meta.client` guard (`process.client` is deprecated in Nuxt 3) or `onMounted`**: `window`, `document`, `localStorage` crash during server rendering.
+- **`useAsyncData` / `useFetch` keys**: Nuxt auto-generates a key from the file and line for direct calls, so a missing key is fine there. Calls wrapped in a shared composable, or a static key while the request depends on a parameter, collide and serve another caller's data — use an explicit key that includes the parameters.
 - **`<ClientOnly>` wrapping content needed for SEO**: Server-rendered empty wrapper — search engines see nothing.
 - **Environment variable leaked via `useRuntimeConfig().public`**: Treat all `.public` runtime config as exposed to the client.
 - **Missing `definePageMeta` for page-level middleware, layout, or auth**: Nuxt features silently skipped if not declared.
 
 ### MEDIUM — Performance
 
-- **`computed()` with expensive operations not backed by caching**: Recomputes on every dependency change — fine for fast ops, but array sorts/filters on large datasets should be memoized or moved to a watcher with manual control.
+- **Expensive `computed()` over large reactive collections**: `computed` is cached, but it recomputes whenever any tracked dependency changes — narrow its dependencies, or precompute sorts/filters on large datasets instead of recomputing on every unrelated change.
 - **Missing `shallowRef` for large immutable structures**: `ref()` adds deep reactivity — expensive for giant arrays/objects that are replaced as a whole.
 - **`v-memo` on lists that rarely change**: Not a universal win — adds comparison cost. Profile first.
 - **`v-once` on static content that is left reactive**: `v-once` on content that actually changes causes stale display.
@@ -144,15 +144,15 @@ You DO NOT refactor or rewrite code — you report findings only.
 
 ```bash
 # Required
-npx eslint . --ext .vue,.ts,.js                    # ensure eslint-plugin-vue is configured
-vue-tsc --noEmit                                   # Vue-specific type checking
+npx --no-install eslint .                          # ensure eslint-plugin-vue is configured (flat config selects files; --ext was removed in ESLint 9)
+npx --no-install vue-tsc --noEmit                  # Vue-specific type checking
 npm run typecheck --if-present                     # respect project's canonical command
 
 # Useful
-npx eslint . --rule 'vue/multi-word-component-names: error'
-npx eslint . --rule 'vue/no-v-html: warn'
-npx eslint . --rule 'vue/require-default-prop: warn'
-npx prettier --check .
+npx --no-install eslint . --rule 'vue/multi-word-component-names: error'
+npx --no-install eslint . --rule 'vue/no-v-html: warn'
+npx --no-install eslint . --rule 'vue/require-default-prop: warn'
+npx --no-install prettier --check .
 npm audit
 ```
 
