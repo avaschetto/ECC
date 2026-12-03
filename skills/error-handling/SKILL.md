@@ -40,6 +40,7 @@ export class AppError extends Error {
     options?: { cause?: unknown },
   ) {
     super(message, options) // keeps error.cause for logs and debugging
+    // (`options` needs "lib": ["ES2022"] or later in tsconfig; runtime Node 16.9+)
     this.name = this.constructor.name
     // Maintain correct prototype chain in transpiled ES5 JavaScript.
     // Required for `instanceof` checks (e.g., `error instanceof NotFoundError`)
@@ -260,14 +261,27 @@ async def generic_error_handler(request: Request, exc: Exception) -> JSONRespons
 ```go
 package domain
 
-import "errors"
+import (
+    "context"
+    "database/sql"
+    "errors"
+    "fmt"
+)
 
 // Sentinel errors for type-checking
 var (
-    ErrNotFound    = errors.New("not found")
+    ErrNotFound     = errors.New("not found")
     ErrUnauthorized = errors.New("unauthorized")
     ErrConflict     = errors.New("conflict")
 )
+
+type User struct {
+    ID, Email, Name string
+}
+
+type UserRepository struct {
+    db *sql.DB
+}
 
 // Wrap errors with context — never lose the original
 func (r *UserRepository) FindByID(ctx context.Context, id string) (*User, error) {
@@ -283,8 +297,23 @@ func (r *UserRepository) FindByID(ctx context.Context, id string) (*User, error)
     }
     return &u, nil
 }
+```
 
+```go
 // At the handler level, unwrap to determine response
+package api
+
+import (
+    "errors"
+    "log/slog"
+    "net/http"
+
+    "github.com/go-chi/chi/v5"
+
+    "example.com/app/domain"
+)
+
+// Handler, writeError and writeJSON are defined elsewhere in package api.
 func (h *Handler) GetUser(w http.ResponseWriter, r *http.Request) {
     user, err := h.service.GetUser(r.Context(), chi.URLParam(r, "id"))
     if err != nil {

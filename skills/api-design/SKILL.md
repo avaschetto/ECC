@@ -313,7 +313,8 @@ X-API-Key: sk_live_...
 // Resource-level: check ownership. Returning 404 (not 403) for objects the
 // caller does not own avoids revealing that the id exists.
 app.get("/api/v1/orders/:id", async (req, res) => {
-  const order = await Order.findOne({ id: req.params.id, userId: req.user.id });
+  // Mongoose: filter on _id (id is a virtual). Sequelize/Prisma: put both in `where`.
+  const order = await Order.findOne({ _id: req.params.id, userId: req.user.id });
   if (!order) return res.status(404).json({ error: { code: "not_found" } });
   return res.json({ data: order });
 });

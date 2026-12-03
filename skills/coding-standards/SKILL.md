@@ -118,6 +118,7 @@ async function fetchData(url: string) {
   try {
     response = await fetch(url)
   } catch (error) {
+    // { cause } needs "lib": ["ES2022"] or later in tsconfig (runtime Node 16.9+)
     throw new Error(`Network error fetching ${url}`, { cause: error })
   }
 

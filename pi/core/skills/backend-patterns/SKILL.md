@@ -176,6 +176,7 @@ async function createMarketWithPosition(
     position_data: positionData
   })
 
+  // { cause } needs "lib": ["ES2022"] or later in tsconfig (runtime Node 16.9+)
   if (error) throw new Error('Transaction failed', { cause: error })
   return data
 }
@@ -191,7 +192,7 @@ RETURNS jsonb
 LANGUAGE plpgsql
 AS $$
 DECLARE
-  new_market_id bigint;
+  new_market_id markets.id%TYPE;
 BEGIN
   -- The whole function body runs in the caller's transaction
   INSERT INTO markets (name, status)

@@ -78,7 +78,7 @@ ITEM_START = re.compile(r"^(?=\d+\.\s)", re.MULTILINE)
 
 ITEM = re.compile(
     r"\A(?P<id>\d+)\.\s*(?P<text>.+?)\n"
-    r"(?P<choices>(?:[A-D]\.[^\n]*\n)+)"
+    r"(?P<choices>(?:[A-D]\.[^\n]*(?:\n|\Z))+)"  # last choice may end the file
     r"(?:Answer:\s*(?P<answer>[A-D]))?",
     re.DOTALL,
 )
@@ -183,8 +183,11 @@ def validate_with_llm(segment_text: str, client) -> ParsedItem | None:
         )
     except (json.JSONDecodeError, KeyError, TypeError, IndexError, AttributeError):
         return None
-    # Do not accept output that is not grounded in the segment.
-    if item.text[:20] not in segment_text:
+    # Do not accept malformed output or output not grounded in the segment
+    # (compared with whitespace normalized, since the model may reflow lines).
+    if item.answer not in ("A", "B", "C", "D", None) or not item.text:
+        return None
+    if " ".join(item.text.split())[:20] not in " ".join(segment_text.split()):
         return None
     return item
 ```
