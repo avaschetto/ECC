@@ -215,9 +215,10 @@ have a lawyer review at least these points (pointers to check, not conclusions):
   art. 25) only a qualified electronic signature has the legal effect of a
   handwritten one in every Member State. Under the Italian Digital Administration
   Code (CAD, art. 20(1-bis)) an advanced electronic signature also satisfies
-  written form, except for the acts listed in Civil Code art. 1350 nos. 1-12, which
-  need a qualified or digital signature; a simple electronic signature is freely
-  assessed by the court. See `esign-field-placement`.
+  written form; however, private deeds under Civil Code art. 1350(1) nos. 1-12
+  must be signed with a qualified or digital signature on pain of nullity, unless
+  the signature is authenticated (CAD art. 21(2-bis)). A simple electronic
+  signature is freely assessed by the court. See `esign-field-placement`.
 - **Language and governing law:** state which language version prevails and the
   governing law and forum explicitly.
 - **Personal data:** signer names and e-mail addresses in specs and outputs are

@@ -178,7 +178,9 @@ preparing the envelope:
   and an e-mail link — is freely assessed by the court.
 - Contracts that require written form, and the specific approval of onerous
   standard terms (Italian Civil Code arts. 1341-1342), may therefore need an
-  advanced or qualified signature rather than a plain web signature.
+  advanced or qualified signature rather than a plain web signature; private
+  deeds under Civil Code art. 1350(1) nos. 1-12 need a qualified or digital
+  signature unless the signature is authenticated (CAD art. 21(2-bis)).
 - The envelope carries personal data (names, e-mail addresses, signature-page
   screenshots): use a provider and data-processing terms acceptable under the
   GDPR, and keep evidence files only as long as the retention policy allows.

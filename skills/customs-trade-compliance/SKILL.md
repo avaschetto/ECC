@@ -125,7 +125,7 @@ Incoterms define the transfer of costs, risk, and responsibility between buyer a
 - Record-keeping: the UCC requires at least 3 years; national accounting and tax rules can require longer (in Italy, accounting records are kept for 10 years). Design the archive for the longest applicable term.
 - Invoicing: in Italy the commercial invoice used for customs is distinct from the electronic VAT invoice sent through SdI; exports to non-EU customers are generally invoiced without Italian VAT, supported by the customs export evidence. Have the accountant confirm the treatment of each flow.
 - Non-preferential certificates of origin (issued in Italy by the Chambers of Commerce) do not give preferential duty rates; ATA Carnets are also issued by the Chambers of Commerce.
-- Fast-moving measures (sanctions packages, CBAM phases under Regulation (EU) 2023/956, low-value consignment rules, the proposed EU customs reform) must be checked on EUR-Lex, ADM and TARIC at the time of use.
+- Fast-moving measures (sanctions packages, CBAM phases under Regulation (EU) 2023/956, low-value consignment rules, the new Union Customs Code under the customs reform) must be checked on EUR-Lex, ADM and TARIC at the time of use.
 
 **UK post-Brexit:** UK Global Tariff replaced the CET. Northern Ireland Protocol / Windsor Framework creates dual-status goods. UK Customs Declaration Service (CDS) replaced CHIEF. UK-EU TCA requires Rules of Origin compliance for zero-tariff treatment — "originating" requires either wholly obtained in the UK/EU or sufficient processing.
 
@@ -190,7 +190,7 @@ When a restricted party screening tool returns a match, do not block the transac
 
 These are situations where the obvious approach is wrong. Brief summaries are included here so you can expand them into project-specific playbooks if needed.
 
-1. **De minimis threshold exploitation:** A supplier restructures shipments to stay below a low-value duty exemption. Multiple shipments on the same day to the same consignee may be aggregated by customs. These exemptions are being withdrawn: the US has suspended the $800 Section 321 de minimis treatment for shipments from all countries, with narrow exceptions (Executive Order 14324), and the EU has decided to remove the EUR 150 customs-duty exemption for low-value consignments. Verify the current rules before relying on any threshold.
+1. **De minimis threshold exploitation:** A supplier restructures shipments to stay below a low-value duty exemption. Multiple shipments on the same day to the same consignee may be aggregated by customs. These exemptions are being withdrawn: the US has suspended the $800 Section 321 de minimis treatment for shipments from all countries, with narrow exceptions (Executive Order 14324, continued by Executive Order 14388), and the EU has removed the EUR 150 customs-duty exemption for low-value consignments as part of its customs reform. Verify the current rules before relying on any threshold.
 
 2. **Transshipment circumventing AD/CVD orders:** Goods manufactured in China but routed through Vietnam with minimal processing to claim Vietnamese origin. CBP uses evasion investigations (EAPA) with subpoena power. The "substantial transformation" test requires a new article of commerce with a different name, character, and use.
 
