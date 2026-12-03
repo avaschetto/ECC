@@ -432,7 +432,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
-          pip install ruff black isort mypy pytest pytest-django pytest-cov bandit pip-audit
+          pip install ruff black isort mypy pytest pytest-django pytest-cov dj-database-url bandit pip-audit
 
       - name: Code quality checks
         run: |
