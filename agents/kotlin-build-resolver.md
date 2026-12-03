@@ -46,7 +46,7 @@ Run these in order:
 2. Read affected file      -> Understand context
 3. Apply minimal fix       -> Only what's needed
 4. ./gradlew assemble      -> Verify fix
-5. ./gradlew test          -> Ensure nothing broke (when the user wants tests run)
+5. ./gradlew test          -> Ensure nothing broke (when the user wants tests run; in KMP modules use allTests)
 ```
 
 ## Common Fix Patterns
