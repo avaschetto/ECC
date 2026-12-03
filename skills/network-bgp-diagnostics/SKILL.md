@@ -107,12 +107,14 @@ Use AS-path regex carefully. `_65001_` matches AS 65001 as a token. Plain
 import re
 from typing import Any
 
-# Neighbor may be IPv4, IPv6, or (FRR) an interface or "hostname(interface)";
+# Neighbor may be IPv4, IPv6, or (FRR) an interface, "hostname(interface)" or
+# "hostname(IPv6)" (with "bgp default show-hostname", on in the datacenter
+# profile), prefixed by "*" for dynamic neighbors (bgp listen range);
 # the remote AS may be asdot (65000.100); the last column may be a state with
 # spaces ("Idle (Admin)") or, on FRR, the prefix count followed by PfxSnt and
 # Desc columns.
 BGP_SUMMARY_RE = re.compile(
-    r"^(?P<neighbor>(?:[0-9A-Fa-f:.]+|[A-Za-z][\w./-]*)(?:\([\w./-]+\))?)\s+"
+    r"^(?P<neighbor>\*?(?:[0-9A-Fa-f:.]+|[A-Za-z][\w./-]*)(?:\([\w:./-]+\))?)\s+"
     r"(?P<version>\d+)\s+"
     r"(?P<remote_as>[\d.]+)\s+"
     r"(?P<msg_rcvd>\d+)\s+"
