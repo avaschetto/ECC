@@ -75,21 +75,16 @@ Run the check and the record in one database transaction with a row lock, persis
 
 ### Slippage bound on-chain, simulate before signing, confirm before sending
 
-Simulation alone does not protect a swap from slippage: state changes between the `eth_call` and block inclusion, and a sandwich attacker exploits exactly that gap. The protection is the minimum output encoded in the transaction calldata (`amountOutMin`, or `amountOutMinimum` on V3-style routers) together with a short `deadline`, enforced by the router on-chain. Read both from the calldata of the transaction about to be signed, together with the recipient of the output, the output token and the input amount, and check its destination and chain, rather than trusting values passed alongside it. Simulation is an extra check that catches reverts and obviously wrong results before anything is signed.
+Simulation alone does not protect a swap from slippage: state changes between the `eth_call` and block inclusion, and a sandwich attacker exploits exactly that gap. The protection is the minimum output encoded in the transaction calldata (`amountOutMin`, or `amountOutMinimum` on V3-style routers) together with a short `deadline`, enforced by the router on-chain. Read both from the calldata of the transaction about to be signed, together with the recipient of the output, the output token and the input amount, and check its destination, chain and ETH `value`, rather than trusting values passed alongside it. Simulation is an extra check that catches reverts and obviously wrong results before anything is signed.
 
-The example decodes direct calls to Uniswap V2 `Router02` (`swapExact*` functions) and to the V3 `SwapRouter` (`exactInputSingle` / `exactInput`), whose parameters carry `deadline`. It rejects everything else. Exact-output swaps (`swapTokensForExact*`, `exactOutput*`) bound the input with `amountInMax` / `amountInMaximum` instead of the output and need their own check. `SwapRouter02` has no `deadline` in its swap parameters and is normally called through `multicall(deadline, data)`: supporting it means decoding each inner call in `data` with the `IV2SwapRouter` / `IV3SwapRouter` ABI and taking the deadline from the `multicall` arguments.
+The example decodes direct calls to Uniswap V2 `Router02` (`swapExactTokensForTokens`, `swapExactETHForTokens`, `swapExactTokensForETH`) and to the V3 `SwapRouter` (`exactInputSingle` / `exactInput`), whose parameters carry `deadline`. It rejects everything else. The `swapExact*SupportingFeeOnTransferTokens` functions return no amounts, so there is no simulated output to decode: they need their own check, for example the recipient's balance change of the output token in the simulation. Both V3 functions are `payable`, and ETH sent beyond what the swap uses stays in the router, where `refundETH()` pays it to whoever calls it: `value` must be 0, except when `tokenIn` is WETH9 and the input is paid in ETH, where it must equal `amountIn`. Exact-output swaps (`swapTokensForExact*`, `swapETHForExactTokens`, `exactOutput*`) bound the input with `amountInMax` / `amountInMaximum`, or with `msg.value` for `swapETHForExactTokens`, instead of the output and need their own check. `SwapRouter02` has no `deadline` in its swap parameters and is normally called through `multicall(deadline, data)`: supporting it means decoding each inner call in `data` with the `IV2SwapRouter` / `IV3SwapRouter` ABI and taking the deadline from the `multicall` arguments.
 
 ```python
 import time
 from web3 import Web3
 
 MAX_DEADLINE_SECONDS = 300
-V2_EXACT_IN = {
-    "swapExactTokensForTokens", "swapExactETHForTokens", "swapExactTokensForETH",
-    "swapExactTokensForTokensSupportingFeeOnTransferTokens",
-    "swapExactETHForTokensSupportingFeeOnTransferTokens",
-    "swapExactTokensForETHSupportingFeeOnTransferTokens",
-}
+V2_EXACT_IN = {"swapExactTokensForTokens", "swapExactETHForTokens", "swapExactTokensForETH"}
 V3_EXACT_IN = {"exactInputSingle", "exactInput"}
 
 class SlippageError(Exception):
@@ -106,6 +101,8 @@ async def prepare_swap(self, tx: dict, order) -> dict:
     # Decode the calldata with the router's ABI (web3.py contract object).
     func, args = self.router.decode_function_input(tx["data"])
     name = func.fn_name
+    if name.endswith("SupportingFeeOnTransferTokens"):
+        raise SlippageError(f"{name} returns no amounts: check the recipient's balance change in simulation instead")
     if name in V2_EXACT_IN:  # Uniswap V2 Router02
         swap = args
         recipient, token_out, min_out = swap["to"], swap["path"][-1], swap["amountOutMin"]
@@ -113,8 +110,15 @@ async def prepare_swap(self, tx: dict, order) -> dict:
     elif name in V3_EXACT_IN:  # Uniswap V3 SwapRouter, struct argument
         swap = args["params"]
         recipient, amount_in, min_out = swap["recipient"], swap["amountIn"], swap["amountOutMinimum"]
-        # exactInput encodes the route as bytes: the output token is the last 20 bytes
-        token_out = swap["tokenOut"] if name == "exactInputSingle" else "0x" + swap["path"][-20:].hex()
+        if name == "exactInputSingle":
+            token_in, token_out = swap["tokenIn"], swap["tokenOut"]
+        else:  # the route is encoded as bytes: first 20 bytes tokenIn, last 20 bytes tokenOut
+            token_in, token_out = "0x" + swap["path"][:20].hex(), "0x" + swap["path"][-20:].hex()
+        # payable: ETH not used by the swap stays in the router, and refundETH() sends it to any caller.
+        # self.weth9: the router's WETH9() address, checksummed.
+        value = tx.get("value", 0)
+        if value != 0 and not (Web3.to_checksum_address(token_in) == self.weth9 and value == amount_in):
+            raise SlippageError(f"Unexpected ETH value {value}: only a WETH9 input paid in ETH sends value == amountIn")
     else:
         raise SlippageError(f"Unsupported router function {name}: only direct exact-input swaps are checked")
 
@@ -189,7 +193,7 @@ A private RPC hides the transaction from the public mempool; it does not replace
 - External data is sanitized before entering the LLM context
 - Spend limits are enforced independently from model output
 - `amountOutMin` and a deadline are in every swap's calldata
-- The swap's recipient, output token and input amount in the calldata match the order
+- The swap's recipient, output token and input amount in the calldata match the order, and the transaction sends no ETH beyond the swap input
 - Transactions are simulated before signing
 - Every real transaction requires explicit human confirmation of the exact action, or runs under an on-chain policy the user configured
 - Circuit breakers halt on drawdown or invalid state
