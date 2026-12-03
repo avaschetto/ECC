@@ -51,8 +51,11 @@ python manage.py check --deploy 2>&1 || python manage.py check 2>&1
 # List pending migrations
 python manage.py showmigrations 2>&1
 
-# Detect migration conflicts
+# Exits non-zero if migrations are unapplied (reads the database, changes nothing)
 python manage.py migrate --check 2>&1
+
+# Missing migrations, writes nothing
+python manage.py makemigrations --check --dry-run 2>&1
 
 # Static files
 python manage.py collectstatic --dry-run --noinput 2>&1
@@ -66,7 +69,7 @@ python manage.py collectstatic --dry-run --noinput 2>&1
 3. Read affected file/config    -> Understand context
 4. Apply minimal fix            -> Only what's needed
 5. python manage.py check       -> Validate Django config
-6. Run test suite               -> Ensure nothing broke
+6. Run test suite               -> Ensure nothing broke (only if the test settings point at a local/disposable database)
 ```
 
 ## Common Fix Patterns
@@ -77,7 +80,7 @@ python manage.py collectstatic --dry-run --noinput 2>&1
 |-------|-------|-----|
 | `ModuleNotFoundError: No module named 'X'` | Missing package | `pip install X` or add to `requirements.txt` |
 | `ImportError: cannot import name 'X' from 'Y'` | Version mismatch | Pin compatible version in requirements |
-| `ERROR: pip's dependency resolver...` | Conflicting deps | Upgrade pip: `pip install --upgrade pip`, then `pip install -r requirements.txt` |
+| `ERROR: pip's dependency resolver...` / `ResolutionImpossible` | Conflicting pins | Read the conflict chain and align the specific pins; upgrading pip does not resolve a real conflict |
 | `Poetry: No solution found` | Conflicting constraints | Relax version pin in `pyproject.toml` |
 | `pkg_resources.DistributionNotFound` | Installed outside venv | Reinstall inside venv |
 
@@ -100,9 +103,9 @@ pip install -r requirements.txt
 | Error | Cause | Fix |
 |-------|-------|-----|
 | `django.db.migrations.exceptions.MigrationSchemaMissing` | DB tables not created | `python manage.py migrate` |
-| `InconsistentMigrationHistory` | Applied out of order | Squash or fake migrations |
-| `Migration X dependencies reference nonexistent parent Y` | Missing migration file | Recreate with `makemigrations` |
-| `Table already exists` | Migration applied outside Django | `migrate --fake-initial` |
+| `InconsistentMigrationHistory` | Applied out of order (often a custom user model added late) | Report the exact state; repairing it means faking or editing `django_migrations`, only with a backup and the user's go-ahead |
+| `Migration X dependencies reference nonexistent parent Y` | Missing or renamed migration file | Restore the file from version control; regenerating a migration already applied elsewhere breaks those databases |
+| `Table already exists` | Schema created outside Django | `migrate --fake-initial`, only after verifying the existing schema matches the initial migration exactly |
 | `Multiple leaf nodes in the migration graph` | Conflicting migration branches | Merge: `python manage.py makemigrations --merge` |
 | `django.db.utils.OperationalError: no such column` | Unapplied migration | `python manage.py migrate` |
 
@@ -110,10 +113,12 @@ pip install -r requirements.txt
 # Fix conflicting migrations
 python manage.py makemigrations --merge --no-input
 
-# Fake migrations already applied at DB level
+# Fake migrations already applied at DB level: only after checking that the schema
+# really matches, otherwise later migrations fail or the schema silently drifts
 python manage.py migrate --fake <app> <migration_number>
 
-# Reset migrations for an app (dev only!)
+# Reset migrations for an app: `migrate <app> zero` DROPS the app's tables and data.
+# Only on a throwaway local database the user has confirmed, never on shared/staging/prod.
 python manage.py migrate <app> zero
 python manage.py makemigrations <app>
 python manage.py migrate <app>
@@ -140,8 +145,9 @@ python -c "import django; django.setup(); print('OK')"
 # Check environment variable
 echo $DJANGO_SETTINGS_MODULE
 
-# Find missing settings
-python manage.py diffsettings 2>&1
+# Do not run `diffsettings` or print settings here: the output includes SECRET_KEY and
+# database passwords. Check presence of a variable without its value instead:
+python -c "import os; print('DJANGO_SECRET_KEY', 'set' if os.environ.get('DJANGO_SECRET_KEY') else 'missing')"
 ```
 
 ### Import Errors
@@ -180,38 +186,35 @@ User = apps.get_model('users', 'User')
 | `django.db.utils.OperationalError: could not connect to server` | DB not running or wrong host | Start DB or fix `DATABASES['HOST']` |
 | `django.db.utils.OperationalError: FATAL: role X does not exist` | Wrong DB user | Fix `DATABASES['USER']` |
 | `django.db.utils.ProgrammingError: relation X does not exist` | Missing migration | `python manage.py migrate` |
-| `psycopg2 not installed` | Missing driver | `pip install psycopg2-binary` |
+| `Error loading psycopg2 or psycopg module` | Missing driver | Add `psycopg` (v3, Django 4.2+) or `psycopg2` to requirements (`-binary` wheels are meant for development, not production) |
 
 ```bash
-# Test database connection
-python manage.py dbshell
-
-# Check DATABASES setting
-python -c "from django.conf import settings; print(settings.DATABASES)"
+# Test database connection (non-interactive, prints no credentials)
+python manage.py check --database default 2>&1
 ```
 
 ### collectstatic / Static Files Errors
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `staticfiles.E001: The STATICFILES_DIRS...` | Dir in both `STATICFILES_DIRS` and `STATIC_ROOT` | Remove from `STATICFILES_DIRS` |
+| `staticfiles.E002: The STATICFILES_DIRS setting should not contain the STATIC_ROOT setting.` | `STATIC_ROOT` listed in `STATICFILES_DIRS` | Remove it from `STATICFILES_DIRS` |
 | `FileNotFoundError` during collectstatic | Missing static file referenced in template | Remove or create the referenced file |
-| `AttributeError: 'str' object has no attribute 'path'` | `STORAGES` not configured for Django 4.2+ | Update `STORAGES` dict in settings |
+| Old storage settings ignored | `STATICFILES_STORAGE`/`DEFAULT_FILE_STORAGE` were replaced by `STORAGES` (Django 4.2) and removed in 5.1 | Move the configuration into the `STORAGES` dict |
 
 ```bash
 # Dry run to find issues
 python manage.py collectstatic --dry-run --noinput 2>&1
 
-# Clear and recollect
-python manage.py collectstatic --clear --noinput
+# Do not use `collectstatic --clear` while diagnosing: it deletes everything in
+# STATIC_ROOT (or the remote storage) before copying.
 ```
 
 ### runserver Failures
 
 ```bash
-# Port already in use
-lsof -ti:8000 | xargs kill -9
-python manage.py runserver
+# Port already in use: find the holder; do not kill it blindly (it may be another
+# user's process or a running service)
+lsof -i :8000
 
 # Use alternate port
 python manage.py runserver 8080
@@ -223,11 +226,11 @@ python manage.py runserver --verbosity=2 2>&1
 ## Key Principles
 
 - **Surgical fixes only** — don't refactor, just fix the error
-- **Never** delete migration files — fake them instead
+- **Never** delete applied migration files, and do not fake migrations to hide an error
 - **Always** run `python manage.py check` after fixing
 - Fix root cause over suppressing symptoms
-- Use `--fake` sparingly and only when DB state is known
-- Prefer `pip install --upgrade` over manual `requirements.txt` edits when resolving conflicts
+- Use `--fake` sparingly, only when the DB state is verified, with a backup and the user's go-ahead
+- Keep requirements pinned: align the specific conflicting pins instead of a blanket `pip install --upgrade`
 
 ## Stop Conditions
 
@@ -240,9 +243,9 @@ Stop and report if:
 ## Output Format
 
 ```text
-[FIXED] apps/users/migrations/0003_auto.py
-Error: InconsistentMigrationHistory — 0002_add_email applied before 0001_initial
-Fix: python manage.py migrate users 0001 --fake, then re-applied
+[FIXED] config/settings/base.py:41
+Error: InvalidStorageError — Could not find config for 'staticfiles' in settings.STORAGES
+Fix: moved STATICFILES_STORAGE (removed in Django 5.1) into STORAGES['staticfiles']
 Remaining errors: 0
 ```
 

@@ -29,11 +29,11 @@ When invoked:
 ## Review Priorities
 
 ### CRITICAL — Security
-- **SQL Injection**: string interpolation in `where`, `order`, `find_by_sql`, `pluck`, or `Arel.sql` — use hash conditions or `?`/named bind parameters
+- **SQL Injection**: string interpolation in `where`, `order`, `group`, `select`, `find_by_sql`, `pluck`, or `Arel.sql` — use hash conditions or `?`/named bind parameters, and allowlists for column names
 - **Mass Assignment**: `params.permit!`, `permit` with user-chosen keys, or passing raw `params` to `create`/`update` — use explicit strong parameters
 - **Unsafe Reflection**: `send`, `public_send`, `constantize`, `safe_constantize`, or `Object.const_get` on user input — use an allowlist
-- **Command Injection**: backticks, `%x{}`, `system`, `exec`, `Open3`, or `Kernel#open` with interpolated input — pass argument arrays and avoid `Kernel#open` on paths
-- **Unsafe Deserialization**: `Marshal.load`, `YAML.load`/`YAML.unsafe_load`, or `Oj.load` in object mode on untrusted data — use `YAML.safe_load` or JSON
+- **Command Injection**: backticks, `%x{}`, `system`, `exec`, `Open3`, or `Kernel#open` with interpolated input — pass argument arrays; never `Kernel#open`/`URI.open` on user-supplied strings
+- **Unsafe Deserialization**: `Marshal.load`, `YAML.unsafe_load` (and `YAML.load` on Psych < 4, i.e. Ruby < 3.1), or `Oj.load` in object mode on untrusted data — use `YAML.safe_load` or JSON
 - **XSS**: `html_safe`, `raw`, or `<%==` on user content — rely on ERB escaping or `sanitize` with an allowlist
 - **Open Redirect**: `redirect_to params[:url]` — validate the host or use `allow_other_host: false`
 - **Disabled protections**: `skip_forgery_protection`, `protect_from_forgery with: :null_session` on browser routes, or `skip_before_action :authenticate_user!` without justification
@@ -44,13 +44,14 @@ When invoked:
 - **Inline rescue modifier**: `value rescue nil` hiding real failures
 - **Missing authorization**: controller actions that load records without scoping to the current user or checking a Pundit/CanCanCan policy
 - **Silent persistence failures**: `save`/`update` return values ignored where failure matters — check the result or use `save!`/`update!`
+- **Payments and external side effects**: charges or other non-repeatable calls without an idempotency key and a status guard, or enqueued inside a transaction that may roll back
 
 ### HIGH — Active Record / Rails Patterns
 - N+1 queries: associations accessed in loops or views without `includes`/`preload`/`eager_load`
 - `Model.all.each` on large tables — use `find_each`/`in_batches`
 - Callbacks with external side effects (emails, HTTP, jobs) — move to explicit service calls or `after_commit`
 - Missing database constraints backing validations (uniqueness index, `null: false`, foreign keys)
-- Unsafe migrations: adding columns with defaults or indexes on large tables without `algorithm: :concurrently`, or data changes mixed with schema changes
+- Unsafe migrations: indexes on large tables without `algorithm: :concurrently` (which also needs `disable_ddl_transaction!`), volatile defaults or backfills on large tables, or data changes mixed with schema changes (on PostgreSQL 11+ a column with a constant default is added without a table rewrite)
 - Fat controllers: business logic belongs in models, service objects, or form objects
 - `update_all`, `delete_all`, `update_column(s)`, or `insert_all`/`upsert_all` on user-reachable scopes — they skip validations and callbacks; confirm the scope is authorized and bypassing model rules is intended
 - Jobs that are not idempotent or that receive full records instead of IDs
@@ -77,7 +78,7 @@ When invoked:
 bundle exec rubocop                        # Style and lint
 bundle exec brakeman --no-pager            # Rails security scan
 bundle exec bundler-audit check --update   # Vulnerable gems
-bundle exec rspec                          # Tests (or: bin/rails test)
+bundle exec rspec                          # Tests (or: bin/rails test) — first check the test DB is local: DATABASE_URL overrides config/database.yml in every environment
 bin/rails db:migrate:status                # Pending migrations
 ```
 

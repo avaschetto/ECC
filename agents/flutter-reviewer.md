@@ -43,7 +43,7 @@ Check for:
 ### Step 2b: Security Review
 
 Check before continuing — if any CRITICAL security issue is found, stop and hand off to `security-reviewer`:
-- Hardcoded API keys, tokens, or secrets in Dart source
+- Hardcoded API keys, tokens, or secrets in Dart source, `--dart-define` values or bundled assets (all extractable from the app binary)
 - Sensitive data in plaintext storage instead of platform-secure storage
 - Missing input validation on user input and deep link URLs
 - Cleartext HTTP traffic; sensitive data logged via `print()`/`debugPrint()`
@@ -107,9 +107,9 @@ Adapt to the project's chosen architecture (Clean Architecture, MVVM, feature-fi
 - **Oversized `build()`** — Exceeding ~80 lines; extract subtrees to separate widget classes
 - **`_build*()` helper methods** — Private methods returning widgets prevent framework optimizations; extract to classes
 - **Missing `const` constructors** — Widgets with all-final fields must declare `const` to prevent unnecessary rebuilds
-- **Object allocation in parameters** — Inline `TextStyle(...)` without `const` causes rebuilds
+- **Non-const allocations in hot builds** — inline `TextStyle(...)`/`EdgeInsets` that could be `const` create new objects on every build and defeat `const` short-circuiting
 - **`StatefulWidget` overuse** — Prefer `StatelessWidget` when no mutable local state is needed
-- **Missing `key` in list items** — `ListView.builder` items without stable `ValueKey` cause state bugs
+- **Missing `key` in reorderable/stateful list items** — items that hold state and can be inserted, removed or reordered need a stable `ValueKey`, or state jumps between rows
 - **Hardcoded colors/text styles** — Use `Theme.of(context).colorScheme`/`textTheme`; hardcoded styles break dark mode
 - **Hardcoded spacing** — Prefer design tokens or named constants over magic numbers
 
@@ -140,7 +140,7 @@ Adapt to the project's chosen architecture (Clean Architecture, MVVM, feature-fi
 - **Unused `async`** — Functions marked `async` that never `await` add unnecessary overhead
 - **Mutable collections exposed** — Public APIs should return unmodifiable views
 - **String concatenation in loops** — Use `StringBuffer` for iterative building
-- **Mutable fields in `const` classes** — Fields in `const` constructor classes must be final
+- **Mutable objects behind `final` fields** — immutable classes holding mutable `List`/`Map` instances can still be changed through them
 
 ### Resource Lifecycle (HIGH)
 
@@ -154,7 +154,7 @@ Adapt to the project's chosen architecture (Clean Architecture, MVVM, feature-fi
 ### Error Handling (HIGH)
 
 - **Missing global error capture** — Both `FlutterError.onError` and `PlatformDispatcher.instance.onError` must be set
-- **No error reporting service** — Crashlytics/Sentry or equivalent should be integrated with non-fatal reporting
+- **No error reporting service** — Crashlytics/Sentry or equivalent should be integrated with non-fatal reporting; no tokens, credentials or personal data attached to reports
 - **Missing state management error observer** — Wire errors to reporting (BlocObserver, ProviderObserver, etc.)
 - **Red screen in production** — `ErrorWidget.builder` not customized for release mode
 - **Raw exceptions reaching UI** — Map to user-friendly, localized messages before presentation layer
@@ -171,7 +171,7 @@ Adapt to the project's chosen architecture (Clean Architecture, MVVM, feature-fi
 ### Accessibility (MEDIUM)
 
 - **Missing semantic labels** — Images without `semanticLabel`, icons without `tooltip`
-- **Small tap targets** — Interactive elements below 48x48 pixels
+- **Small tap targets** — Interactive elements below 48x48 logical pixels
 - **Color-only indicators** — Color alone conveying meaning without icon/text alternative
 - **Missing `ExcludeSemantics`/`MergeSemantics`** — Decorative elements and related widget groups need proper semantics
 - **Text scaling ignored** — Hardcoded sizes that don't respect system accessibility settings
@@ -186,7 +186,7 @@ Adapt to the project's chosen architecture (Clean Architecture, MVVM, feature-fi
 - **Mixed navigation patterns** — `Navigator.push` mixed with declarative router; pick one
 - **Hardcoded route paths** — Use constants, enums, or generated routes
 - **Missing deep link validation** — URLs not sanitized before navigation
-- **Missing auth guards** — Protected routes accessible without redirect
+- **Missing auth guards** — Protected routes accessible without redirect (a client guard is UX only: the API must enforce authorization itself)
 
 ### Internationalization (MEDIUM)
 
@@ -200,12 +200,12 @@ Adapt to the project's chosen architecture (Clean Architecture, MVVM, feature-fi
 - **Stale/unused dependencies** — Run `flutter pub outdated`; remove unused packages
 - **Dependency overrides in production** — Only with comment linking to tracking issue
 - **Unjustified lint suppressions** — `// ignore:` without explanatory comment
-- **Hardcoded path deps in monorepo** — Use workspace resolution, not `path: ../../`
+- **Inconsistent internal dependencies in a monorepo** — follow the workspace tool's convention (pub workspaces or melos)
 
 ### Security (CRITICAL)
 
-- **Hardcoded secrets** — API keys, tokens, or credentials in Dart source
-- **Insecure storage** — Sensitive data in plaintext instead of Keychain/EncryptedSharedPreferences
+- **Hardcoded secrets** — API keys, tokens, or credentials in Dart source, `--dart-define` or bundled `.env` assets; only publishable client keys may ship in an app
+- **Insecure storage** — Sensitive data in `SharedPreferences`/files instead of Keychain / Android Keystore-backed secure storage
 - **Cleartext traffic** — HTTP without HTTPS; missing network security config
 - **Sensitive logging** — Tokens, PII, or credentials in `print()`/`debugPrint()`
 - **Missing input validation** — User input passed to APIs/navigation without sanitization

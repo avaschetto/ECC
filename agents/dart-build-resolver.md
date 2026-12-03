@@ -36,10 +36,10 @@ flutter analyze 2>&1
 # or for pure Dart projects
 dart analyze 2>&1
 
-# Check pub dependency resolution
-flutter pub get 2>&1
+# Check that pubspec.lock matches pubspec.yaml (fails instead of rewriting the lockfile)
+flutter pub get --enforce-lockfile 2>&1
 
-# Check if code generation is stale
+# Regenerate code (rewrites generated files; not a read-only check)
 dart run build_runner build --delete-conflicting-outputs 2>&1
 
 # Flutter build for target platform
@@ -63,17 +63,18 @@ flutter build web 2>&1           # Web
 | Error | Cause | Fix |
 |-------|-------|-----|
 | `The name 'X' isn't defined` | Missing import or typo | Add correct `import` or fix name |
-| `A value of type 'X?' can't be assigned to type 'X'` | Null safety — nullable not handled | Add `!`, `?? default`, or null check |
+| `A value of type 'X?' can't be assigned to type 'X'` | Null safety — nullable not handled | Handle the null case (early return, pattern match, a default the domain really has); `!` only where non-null is guaranteed |
 | `The argument type 'X' can't be assigned to 'Y'` | Type mismatch | Fix type, add explicit cast, or correct API call |
-| `Non-nullable instance field 'x' must be initialized` | Missing initializer | Add initializer, mark `late`, or make nullable |
+| `Non-nullable instance field 'x' must be initialized` | Missing initializer | Initialize in the constructor/initializer list or make nullable; `late` only when initialization before use is guaranteed |
 | `The method 'X' isn't defined for type 'Y'` | Wrong type or wrong import | Check type and imports |
 | `'await' applied to non-Future` | Awaiting a non-async value | Remove `await` or make function async |
 | `Missing concrete implementation of 'X'` | Abstract interface not fully implemented | Add missing method implementations |
 | `The class 'X' doesn't implement 'Y'` | Missing `implements` or missing method | Add method or fix class signature |
-| `Because X depends on Y >=A and Z depends on Y <B, version solving failed` | Pub version conflict | Adjust version constraints or add `dependency_overrides` |
+| `Because X depends on Y >=A and Z depends on Y <B, version solving failed` | Pub version conflict | Adjust version constraints; `dependency_overrides` only as a temporary, commented last resort |
 | `Could not find a file named "pubspec.yaml"` | Wrong working directory | Run from project root |
 | `build_runner: No actions were run` | No changes to build_runner inputs | Force rebuild with `--delete-conflicting-outputs` |
 | `Part of directive found, but 'X' expected` | Stale generated file | Delete `.g.dart` file and re-run build_runner |
+| Freezed: class must be `abstract` or `sealed` (after upgrading) | Freezed 3.x no longer accepts `class X with _$X` | Declare `abstract class X with _$X` (single constructor) or `sealed class` (unions) |
 
 ## Pub Dependency Troubleshooting
 
@@ -107,9 +108,10 @@ final name = user.name!;
 // GOOD — provide fallback
 final name = user.name ?? 'Unknown';
 
-// GOOD — guard and return early
-if (user.name == null) return;
-final name = user.name!; // safe after null check
+// GOOD — guard with a local variable and return early
+// (promotion works on locals; public fields and getters do not promote)
+final name = user.name;
+if (name == null) return;
 
 // GOOD — Dart 3 pattern matching
 final name = switch (user.name) {
@@ -125,10 +127,9 @@ final name = switch (user.name) {
 // BAD
 final ids = jsonList; // inferred as List<dynamic>
 
-// GOOD
+// GOOD — copies and checks each element now
 final ids = List<String>.from(jsonList);
-// or
-final ids = (jsonList as List).cast<String>();
+// `(jsonList as List).cast<String>()` is lazy: a wrong element fails later, where it is read
 ```
 
 ## build_runner Troubleshooting
@@ -181,7 +182,7 @@ flutter clean && cd ios && pod deintegrate && pod install && cd ..
 - **Never** use `dynamic` to silence type errors
 - **Always** run `flutter analyze` after each fix to verify
 - Fix root cause over suppressing symptoms
-- Prefer null-safe patterns over bang operators (`!`)
+- Prefer null-safe patterns over bang operators (`!`); a fallback such as `?? ''` is a fix only when the domain really has that default — an unexpectedly null ID is a bug to surface, not to hide
 
 ## Stop Conditions
 
@@ -196,12 +197,12 @@ Stop and report if:
 ```text
 [FIXED] lib/features/cart/data/cart_repository_impl.dart:42
 Error: A value of type 'String?' can't be assigned to type 'String'
-Fix: Changed `final id = response.id` to `final id = response.id ?? ''`
+Fix: DTO-to-entity mapping throws FormatException when the required `id` is missing, instead of continuing with an empty id
 Remaining errors: 2
 
 [FIXED] pubspec.yaml
-Error: Version solving failed — http >=0.13.0 required by dio and <0.13.0 required by retrofit
-Fix: Upgraded dio to ^5.3.0 which allows http >=0.13.0
+Error: Version solving failed — package_a ^2.0.0 needs analyzer >=6.0.0, package_b ^1.4.0 needs analyzer <6.0.0
+Fix: Raised package_b to ^1.6.0, which accepts analyzer 6.x per its changelog
 Remaining errors: 0
 ```
 

@@ -29,13 +29,15 @@ When invoked:
 
 ### CRITICAL — Security
 
-- **SQL Injection**: Raw SQL with f-strings or `%` formatting — use `%s` parameters or ORM
+- **SQL Injection**: Raw SQL built with f-strings, `%` or `.format()` in `raw()`, `cursor.execute()`, `RawSQL()` or `extra()` — use `%s` parameters (unquoted) or ORM
 - **`mark_safe` on user input**: Never without explicit `escape()` first
 - **CSRF exemption without reason**: `@csrf_exempt` on non-webhook views
 - **`DEBUG = True` in production settings**: Leaks full stack traces
 - **Hardcoded `SECRET_KEY`**: Must come from environment variable
 - **Missing `permission_classes` on DRF views**: Defaults to global — verify intent
 - **`eval()`/`exec()` on user input**: Immediate block
+- **Proxy trust**: `SECURE_PROXY_SSL_HEADER`, `USE_X_FORWARDED_HOST` or DRF `NUM_PROXIES` left unset/wrong behind a proxy — with `NUM_PROXIES = None` DRF throttles anonymous clients by the raw `X-Forwarded-For`, which any client can forge
+- **Secrets or personal data in logs/error trackers**: request bodies, tokens, passwords, or Celery task `args`/`kwargs` attached to Sentry events
 - **File upload without extension/size validation**: Path traversal risk
 
 ### CRITICAL — ORM Correctness
@@ -51,13 +53,14 @@ When invoked:
       print(order.user.email)
   ```
 - **Missing `atomic()` for multi-step writes**: Use `transaction.atomic()` for any sequence of DB writes
-- **`bulk_create` without `update_conflicts`**: Silent data loss on duplicate keys
+- **`bulk_create(..., ignore_conflicts=True)`**: rows that conflict are dropped silently (without it, duplicates raise `IntegrityError`); `bulk_create`/`update()` also skip `save()` and signals
 - **`get()` without `DoesNotExist` handling**: Unhandled exception risk
 - **Queryset used after `delete()`**: Stale queryset reference
+- **Payments and other external side effects** without an idempotency key and a status guard (double charge on retry or double submit), or triggered inside a transaction instead of `transaction.on_commit()`
 
 ### CRITICAL — Migration Safety
 
-- **Model change without migration**: Run `python manage.py makemigrations --check`
+- **Model change without migration**: Run `python manage.py makemigrations --check --dry-run`
 - **Backward-incompatible column drop**: Must be done in two deployments (nullable first)
 - **`RunPython` without `reverse_code`**: Migration cannot be reversed
 - **`atomic = False` without justification**: Leaves DB in partial state on failure
@@ -69,12 +72,12 @@ When invoked:
 - **Missing `read_only_fields`**: Auto-generated fields (id, created_at) editable by API
 - **`perform_create` not used**: Injecting user context should happen in `perform_create`, not `validate`
 - **No throttling on auth endpoints**: Login/registration open to brute force
-- **Nested writable serializers without `update()`**: Default update silently ignores nested data
+- **Nested writable serializers without explicit `create()`/`update()`**: DRF raises an error for nested writes unless they are implemented
 
 ### HIGH — Performance
 
 - **Queryset evaluated in template context**: Use `.values()` or pass list; avoid lazy evaluation in templates
-- **Missing `db_index` on FK/filter fields**: Full table scan on filtered queries
+- **Missing index on filter/order fields**: Full table scan on filtered queries (ForeignKeys are indexed automatically)
 - **Synchronous external API call in view**: Blocks the request thread — offload to Celery
 - **`len(queryset)` instead of `.count()`**: Forces full fetch
 - **`exists()` not used for existence checks**: `if queryset:` fetches objects unnecessarily
@@ -112,7 +115,7 @@ When invoked:
 - **Accessing `request.user` in serializer `validate()`**: Pass via context, not direct access
 - **`print()` instead of `logger`**: Use `logging.getLogger(__name__)`
 - **Missing `related_name`**: Reverse accessors like `user_set` are confusing
-- **`blank=True` without `null=True` on non-string fields**: DB stores empty string for non-string types
+- **`blank=True` without `null=True` on non-string fields**: an empty form value cannot be stored (validation error or `IntegrityError`)
 - **Hardcoded URLs**: Use `reverse()` or `reverse_lazy()`
 - **Missing `__str__` on models**: Django admin and logging are broken without it
 - **App not using `AppConfig.ready()`**: Signal receivers not connected properly
@@ -120,19 +123,20 @@ When invoked:
 ### MEDIUM — Testing Gaps
 
 - **No test for permission boundary**: Verify unauthorized access returns 403/401
-- **`force_authenticate` instead of proper token**: Tests skip auth logic entirely
-- **Missing `@pytest.mark.django_db`**: Tests silently hit no DB
+- **Only `force_authenticate` everywhere**: Fine for most tests, but the authentication path itself needs its own tests
+- **Missing `@pytest.mark.django_db`**: pytest-django errors out on database access
+- **Test settings that can reach a non-local database**: the test runner creates and drops `test_<NAME>` on the configured server
 - **Factory not used**: Raw `Model.objects.create()` in tests is fragile
 
 ## Diagnostic Commands
 
 ```bash
 python manage.py check               # Django system check
-python manage.py makemigrations --check  # Detect missing migrations
+python manage.py makemigrations --check --dry-run  # Detect missing migrations, writes nothing
 ruff check .                         # Fast linter
 mypy . --ignore-missing-imports      # Type checking
 bandit -r . -ll                      # Security scan (medium+)
-pytest --cov=apps --cov-report=term-missing -q  # Tests + coverage
+pytest --cov=apps --cov-report=term-missing -q  # Tests + coverage (only with test settings on a local/disposable database)
 ```
 
 ## Review Output Format
