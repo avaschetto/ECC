@@ -526,7 +526,7 @@ dio.interceptors.add(QueuedInterceptorsWrapper(
     var token = await secureStorage.read(key: 'auth_token');
     if (token == null || options.headers['Authorization'] == 'Bearer $token') {
       // Token unchanged since this request was sent: refresh it (once per expiry).
-      token = await attemptTokenRefresh(); // new token or null; must not use `dio`
+      token = await attemptTokenRefresh(); // saves the new token under 'auth_token' and returns it, or returns null; must not use `dio`
       if (token == null) return handler.next(error);
     }
     options.headers['Authorization'] = 'Bearer $token';

@@ -112,7 +112,8 @@ class InvoicesController < ApplicationController
       redirect_to result.invoice, notice: "Invoice created"
     else
       @invoice = result.invoice
-      # 422 is required for Turbo to render the form errors. Rack 3.1+ names the
+      # Turbo renders a failed submission only with a 4xx or 5xx status; 422 is the
+      # convention for validation errors. Rack 3.1+ names the
       # symbol :unprocessable_content (the old name still works with a deprecation warning).
       render :new, status: :unprocessable_entity
     end

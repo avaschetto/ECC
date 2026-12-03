@@ -72,19 +72,17 @@ it never exercises the migrations: keep at least one CI run without it (or run
 ```python
 # config/settings/test.py
 from .base import *
+import dj_database_url  # dj-database-url, in the dev/test requirements
 
 # The test runner creates and destroys its own database (named test_<NAME>) on the
-# server configured here. Point it at a local or disposable server ONLY: never let test
-# settings inherit production host/credentials from the environment.
+# server configured here. Point it at a local or disposable server ONLY. DATABASE_URL
+# lets CI use its throwaway container (see django-verification); the conftest.py guard
+# below refuses any non-local host, so a production URL in the environment is not used.
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',  # same engine as production
-        'NAME': 'myproject',
-        'USER': 'myproject_test',
-        'PASSWORD': 'test',            # throwaway credential of the local test server
-        'HOST': 'localhost',
-        'PORT': '5432',
-    }
+    'default': dj_database_url.config(
+        # same engine as production; throwaway credential of the local test server
+        default='postgres://myproject_test:test@localhost:5432/myproject',
+    )
 }
 # SQLite in memory is faster but hides PostgreSQL behaviour (constraints, JSONField
 # lookups, select_for_update, case sensitivity): use it only for pure-logic suites.
@@ -330,9 +328,10 @@ class TestProductModel:
         )
         with pytest.raises(ValidationError) as exc:
             product.full_clean()
-        # 'price' with a field validator (MinValueValidator(0)); a CheckConstraint alone
-        # (validated by full_clean() since Django 4.1) reports under '__all__'.
-        assert {'price', '__all__'} & exc.value.message_dict.keys()
+        # The django-patterns model has MinValueValidator(0) on the field, so the error is
+        # under 'price'. With only a CheckConstraint (validated by full_clean() since
+        # Django 4.1) it goes under '__all__': check the constraint name in that message.
+        assert 'price' in exc.value.message_dict
 
     def test_product_manager_active(self, db):
         """Test active manager method."""

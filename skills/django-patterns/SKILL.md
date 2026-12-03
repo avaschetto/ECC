@@ -532,8 +532,9 @@ class OrderService:
     def process_payment(order_id: int, payment_data: dict) -> str:
         """Process payment for order (sketch: adapt to the gateway's idempotency API).
 
-        Returns the order status: PAID, PAYMENT_FAILED, or PAYMENT_IN_PROGRESS when
-        another request is already charging this order.
+        Returns PAID or PAYMENT_FAILED after a charge. If the order is not PENDING,
+        nothing is charged and its current status is returned unchanged (for example
+        PAYMENT_IN_PROGRESS while another request is charging it).
         """
         # 1. Claim the order atomically so a double click / retry cannot charge twice.
         with transaction.atomic():
@@ -543,19 +544,25 @@ class OrderService:
             order.status = Order.Status.PAYMENT_IN_PROGRESS
             order.payment_attempts += 1  # counter field on Order, incremented under the lock
             order.save(update_fields=['status', 'payment_attempts'])
+            attempt = order.payment_attempts
 
         # 2. External call outside the DB transaction, with an idempotency key that is
-        #    stable for this attempt, so a retry of the same call returns the same charge
-        #    instead of creating a new one.
+        #    stable for this attempt, so the SDK's own retries of this request, or a
+        #    reconciliation of this attempt, return the same charge instead of creating
+        #    a new one.
         payment = PaymentGateway.charge(
             amount=order.total_price,
             token=payment_data['token'],  # never log the token
-            idempotency_key=f'order-{order.pk}-attempt-{order.payment_attempts}',
+            idempotency_key=f'order-{order.pk}-attempt-{attempt}',
         )
 
-        # 3. Record the outcome; send the email only after the commit.
+        # 3. Record the outcome only if the order is still in this attempt (a reconciliation
+        #    may have settled it meanwhile); send the email only after the commit.
         with transaction.atomic():
             order = Order.objects.select_for_update().get(pk=order_id)
+            if (order.status != Order.Status.PAYMENT_IN_PROGRESS
+                    or order.payment_attempts != attempt):
+                return order.status
             order.status = Order.Status.PAID if payment.success else Order.Status.PAYMENT_FAILED
             order.save(update_fields=['status'])
             if payment.success:
