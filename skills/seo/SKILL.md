@@ -102,7 +102,7 @@ Rules from Google's documentation on localized versions; check it for edge cases
 #### Sitemaps per host
 
 - each host has its own sitemap, referenced by a `Sitemap:` line in that host's `robots.txt`
-- a sitemap listing URLs of another host is accepted only when both are verified in Search Console (cross-site submission); a Domain property covers all subdomains
+- a sitemap listing URLs of another host (cross-site submission) is accepted when the target host's `robots.txt` has a `Sitemap:` line pointing to it, or when it is submitted in Search Console with every listed site verified; a Domain property covers all subdomains
 - sitemap files are UTF-8 and URLs in them are escaped; non-Latin slugs are percent-encoded and must match the canonical form
 
 #### Content per language

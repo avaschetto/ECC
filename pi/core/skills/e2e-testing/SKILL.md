@@ -56,8 +56,11 @@ export class ItemsPage {
   async search(query: string) {
     // Register the wait BEFORE the action that triggers the request,
     // otherwise a fast response is missed and the test hangs until timeout.
-    const response = this.page.waitForResponse(resp =>
-      resp.url().includes('/api/search') && resp.url().includes('q=' + encodeURIComponent(query)))
+    // Parse the URL: URLSearchParams encodes spaces as '+', so a substring match can miss.
+    const response = this.page.waitForResponse(resp => {
+      const u = new URL(resp.url())
+      return u.pathname.endsWith('/api/search') && u.searchParams.get('q') === query
+    })
     await this.searchInput.fill(query)
     await response
   }

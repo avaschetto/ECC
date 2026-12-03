@@ -24,7 +24,7 @@ Build tool and dev server patterns for Vite 8+ projects. Covers configuration, e
 
 - **Dev mode** serves source files as native ESM — no bundling. Transforms happen on-demand per module request, which is why cold starts are fast and HMR is precise.
 - **Build mode** bundles the app for production with tree-shaking and code-splitting: Vite 8 uses Rolldown with Oxc-based minification; Vite 5–7 use Rollup (Rolldown was available only as the separate `rolldown-vite` package), with options under `build.rollupOptions`.
-- **Dependency pre-bundling** converts CJS/UMD deps to ESM once via esbuild and caches the result under `node_modules/.vite`, so subsequent starts skip the work.
+- **Dependency pre-bundling** converts CJS/UMD deps to ESM once (via Rolldown in Vite 8, esbuild in Vite 7 and earlier) and caches the result under `node_modules/.vite`, so subsequent starts skip the work.
 - **Plugins** share a unified interface across dev and build — the same plugin object works for both the dev server's on-demand transforms and the production pipeline.
 - **Environment variables** are statically inlined at build time. `VITE_`-prefixed vars become public constants in the bundle; everything unprefixed is invisible to client code.
 
@@ -359,7 +359,7 @@ optimizeDeps: {
 
 #### Dev Does Not Match Build
 
-Dev uses esbuild/Rolldown for transforms; build uses Rolldown for bundling. CJS libraries can behave differently between the two. Always verify with `vite build && vite preview` before deploying.
+In Vite 8, dev transforms use Oxc and dependency pre-bundling uses Rolldown, while the build bundles with Rolldown; in Vite 7 and earlier, dev uses esbuild and the build uses Rollup. CJS libraries can behave differently between the two. Always verify with `vite build && vite preview` before deploying.
 
 #### Stale Chunks After Deployment
 
@@ -370,9 +370,9 @@ New builds produce new chunk hashes. Users with active sessions request old file
 
 ```typescript
 window.addEventListener('vite:preloadError', (event) => {
-  const last = Number(sessionStorage.getItem('reloaded-after-deploy') || 0)
-  if (Date.now() - last < 10_000) return  // reloaded seconds ago: let the error surface
-  sessionStorage.setItem('reloaded-after-deploy', String(Date.now()))
+  const key = String(event.payload?.message)  // the message names the missing chunk
+  if (sessionStorage.getItem('reloaded-for') === key) return  // already reloaded for this error: let it surface
+  sessionStorage.setItem('reloaded-for', key)
   event.preventDefault()
   window.location.reload()
 })
