@@ -129,24 +129,28 @@ def parse_bgp_summary(raw: str) -> list[dict[str, Any]]:
     rows = []
     for match in BGP_SUMMARY_RE.finditer(raw):
         state_or_prefixes = match.group("state_or_prefixes")
-        first = state_or_prefixes.split()[0]
-        policy_blocked = False
-        if first.isdigit():
+        first, *rest = state_or_prefixes.split()
+        sent = rest[0] if rest else ""  # FRR PfxSnt column; IOS has none
+        prefixes_received = None
+        if first.isdigit() or first in ("(Policy)", "NoNeg"):
+            # Session is up. FRR "(Policy)": ebgp-requires-policy and no inbound
+            # policy, no route accepted ("(Policy)" in PfxSnt: no outbound
+            # policy, no route announced). "NoNeg": AFI/SAFI not negotiated.
             state = "Established"
-            prefixes_received = int(first)
+            if first.isdigit():
+                prefixes_received = int(first)
         else:
             # Keep "Idle (Admin)" whole, drop trailing FRR columns (PfxSnt, Desc)
             state = re.match(r"[^\s(]\S*(?:\s+\([^)]*\))?|\S+", state_or_prefixes).group(0)
-            prefixes_received = None
-            if state == "(Policy)":
-                # FRR: session up, but ebgp-requires-policy blocks all routes
-                state, policy_blocked = "Established", True
+            sent = ""
         rows.append({
             "neighbor": match.group("neighbor"),
             "remote_as": match.group("remote_as"),  # str: asdot "65000.100"
             "state": state,
             "prefixes_received": prefixes_received,
-            "policy_blocked": policy_blocked,
+            "policy_blocked_in": first == "(Policy)",
+            "policy_blocked_out": sent == "(Policy)",
+            "afi_not_negotiated": first == "NoNeg",
             "uptime": match.group("uptime"),
         })
     if not rows:
@@ -172,11 +176,13 @@ exist there or mean something else:
 | `ping <peer> source <ip>` | `ping -c 3 -I <local-source> <peer>`; `ip route get <peer>` for the chosen path |
 | `show running-config \| section router bgp` | `vtysh -c 'show running-config'` and read the `router bgp` block |
 
-- `Established` with `(Policy)` instead of a prefix count on an eBGP neighbor:
+- `Established` with `(Policy)` instead of a count on an eBGP neighbor:
   since FRR 7.4 `bgp ebgp-requires-policy` is on by default (traditional
-  profile; off with `frr defaults datacenter`), and an eBGP
-  neighbor without an inbound/outbound route-map exchanges nothing. Check for a
-  route-map on the neighbor before suspecting the peer.
+  profile; off with `frr defaults datacenter`). `(Policy)` under State/PfxRcd
+  means no inbound policy, so no route is accepted; under PfxSnt it means no
+  outbound policy, so no route is announced. Check for a route-map on the
+  neighbor before suspecting the peer. `NoNeg` means the session is up but this
+  address family was not negotiated.
 - Prefer `show bgp summary json` (also `show bgp vrf all summary json`,
   `show bgp l2vpn evpn summary json`) over parsing the text table; peers are
   nested under the address family and, with `vrf all`, under the VRF name.

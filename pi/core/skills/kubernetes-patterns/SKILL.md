@@ -355,7 +355,7 @@ resources:
 ```
 
 - Always set requests (scheduling, HPA) and a memory limit: memory is not compressible, and above the limit the container is OOM-killed.
-- A memory limit close to the request gives predictable behavior; a limit far above it overcommits the node and risks node-pressure evictions.
+- Keep the memory limit close to the request (within about 2x for steady workloads, as in the examples here; equal for latency-sensitive or critical ones) for predictable behavior; a limit far above it overcommits the node and risks node-pressure evictions.
 - CPU limits cause throttling even when the node is idle; many teams set CPU requests only, or generous CPU limits, for latency-sensitive services. Use CPU limits where noisy-neighbor isolation or a namespace `LimitRange`/quota requires them.
 
 **Rules of thumb:**
