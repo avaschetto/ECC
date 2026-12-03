@@ -31,7 +31,7 @@ Prefer official USPTO or USPTO-supported surfaces first:
 - Patent File Wrapper: public patent application bibliographic data and file
   wrapper records.
 - PatentSearch API: PatentsView search API for granted patents and pre-grant
-  publication datasets.
+  publication datasets. Paused since March 20, 2026 (see below).
 - TSDR Data API: trademark status and document retrieval.
 - Patent and Trademark Assignment Search: ownership transfer records.
 - PTAB data in ODP: Patent Trial and Appeal Board proceedings.
@@ -56,6 +56,16 @@ the current USPTO API Manager instructions and rate-limit guidance.
 
 ## PatentSearch Workflow
 
+> **Status: paused.** On March 20, 2026 PatentsView began migrating to the USPTO
+> Open Data Portal, and its search, APIs and visualizations were paused,
+> including the PatentSearch API at `search.patentsview.org`. The USPTO plans to
+> bring these functions back in updated form; no replacement API has been
+> announced. Until then, use the PatentsView bulk data downloads and data
+> dictionaries on ODP (https://data.uspto.gov/bulkdata/datasets, see the
+> PatentsView transition guide), and ODP Patent File Wrapper for application
+> status. Check the notice and the USPTO PatentsView page for the current state
+> before planning any PatentSearch call.
+
 Use PatentSearch for broad patent and pre-grant publication search when the
 question is about trends, inventors, assignees, classifications, dates, or
 portfolio slices.
@@ -68,7 +78,8 @@ Workflow:
 4. Sort and paginate deterministically.
 5. Record the endpoint, query body, date, data currency note, and result count.
 
-Python request skeleton:
+Python request skeleton (historical reference: the PatentSearch API as it was
+before the pause; it does not work while the API is paused):
 
 ```python
 import os
@@ -104,8 +115,9 @@ print(response.json())
 For the next page, send `"after"` with the sort-key values of the last record
 returned. The tie-breaker sort key (`patent_id`) keeps paging deterministic.
 
-Before reusing a query, verify current endpoint names, field paths, request
-parameters, and API-key availability in the live PatentSearch docs.
+If the API comes back, verify endpoint names, field paths, request parameters,
+and API-key availability in the USPTO documentation published at that time
+before reusing this query.
 
 ## Trademark/TSDR Workflow
 
@@ -178,6 +190,7 @@ For final writeups, separate:
 
 - [USPTO APIs catalog](https://developer.uspto.gov/api-catalog)
 - [USPTO Open Data Portal](https://data.uspto.gov/)
-- [PatentSearch API reference](https://search.patentsview.org/docs/docs/Search%20API/SearchAPIReference/)
-- [PatentSearch API updates](https://search.patentsview.org/docs/)
+- [PatentsView migrating to the USPTO Open Data Portal (notice, March 2026)](https://www.uspto.gov/subscription-center/2026/patentsview-migrating-uspto-open-data-portal-march-20)
+- [PatentsView transition guide on ODP](https://data.uspto.gov/support/transition-guidance/patentsview)
+- [USPTO PatentsView page](https://www.uspto.gov/ip-policy/economic-research/patentsview)
 - [TSDR API bulk download FAQ](https://developer.uspto.gov/faq/tsdr-api-bulk-download)

@@ -171,7 +171,7 @@ Prefer explicit acceptance for ownership transfer and gate every privileged path
 pip install slither-analyzer
 slither . --exclude-dependencies
 
-# Echidna 2.x installs the binary as `echidna` (`echidna-test` in 1.x)
+# Echidna 2.1.0+ installs the binary as `echidna` (`echidna-test` up to 2.0.x)
 echidna . --contract YourAMM --config echidna.yaml
 
 forge test --fuzz-runs 10000

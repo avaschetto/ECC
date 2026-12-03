@@ -75,16 +75,32 @@ Run the check and the record in one database transaction with a row lock, persis
 
 ### Slippage bound on-chain, simulate before signing, confirm before sending
 
-Simulation alone does not protect a swap from slippage: state changes between the `eth_call` and block inclusion, and a sandwich attacker exploits exactly that gap. The protection is the minimum output encoded in the transaction calldata (`amountOutMin`), enforced by the router on-chain. Simulation is an extra check that catches reverts and obviously wrong results before anything is signed.
+Simulation alone does not protect a swap from slippage: state changes between the `eth_call` and block inclusion, and a sandwich attacker exploits exactly that gap. The protection is the minimum output encoded in the transaction calldata (`amountOutMin`, or `amountOutMinimum` on V3-style routers) together with a short `deadline`, enforced by the router on-chain. Read both from the calldata of the transaction about to be signed, and check its destination and chain, rather than trusting values passed alongside it. Simulation is an extra check that catches reverts and obviously wrong results before anything is signed.
 
 ```python
+import time
+from web3 import Web3
+
+MAX_DEADLINE_SECONDS = 300
+
 class SlippageError(Exception):
     pass
 
-async def prepare_swap(self, tx: dict, min_out_in_calldata: int, expected_min_out: int) -> dict:
-    # The bound must be in the transaction itself, not only in this check.
-    if min_out_in_calldata <= 0 or min_out_in_calldata < expected_min_out:
+async def prepare_swap(self, tx: dict, expected_min_out: int) -> dict:
+    # Check the transaction that will be signed, not values passed beside it.
+    if tx.get("chainId") != self.chain_id:
+        raise SlippageError(f"Unexpected chainId {tx.get('chainId')}")
+    if Web3.to_checksum_address(tx["to"]) != self.router.address:
+        raise SlippageError(f"Unexpected destination {tx['to']}")
+
+    # Decode the calldata with the router's ABI (web3.py contract object).
+    _func, args = self.router.decode_function_input(tx["data"])
+    swap = args.get("params", args)  # V3-style routers take a struct
+    min_out = swap.get("amountOutMin", swap.get("amountOutMinimum", 0))
+    if min_out <= 0 or min_out < expected_min_out:
         raise SlippageError("amountOutMin missing or below policy in calldata")
+    if not 0 < swap.get("deadline", 0) - time.time() <= MAX_DEADLINE_SECONDS:
+        raise SlippageError("deadline missing, expired or too far ahead")
 
     sim_result = await self.w3.eth.call(tx)  # read-only, nothing is broadcast
     actual_out = decode_swap_output(sim_result)  # decode with the router's ABI

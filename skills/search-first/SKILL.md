@@ -163,7 +163,7 @@ Search: npm "http client retry", PyPI "httpx retry"
 Found: got (Node) with its built-in `retry` option; httpx (Python) retries only
        failed connections (`HTTPTransport(retries=N)`), not 5xx/429 responses
 Action: ADOPT got; EXTEND httpx with `tenacity` or a small retry wrapper
-Result: Zero custom code, production-proven libraries
+Result: got as-is; thin retry layer for httpx
 ```
 
 ### Example 3: "Add config file linter"
