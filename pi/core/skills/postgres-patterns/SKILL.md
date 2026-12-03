@@ -34,10 +34,10 @@ Quick reference for PostgreSQL best practices. For detailed guidance, use the `d
 
 | Use Case | Correct Type | Avoid |
 |----------|-------------|-------|
-| IDs | `bigint` | `int`, random UUID |
+| IDs | `bigint` identity (or UUIDv7 if IDs must be generated client-side) | `int`, random UUIDv4 on large write-heavy tables |
 | Strings | `text` | `varchar(255)` |
 | Timestamps | `timestamptz` | `timestamp` |
-| Money | `numeric(10,2)` | `float` |
+| Money | `numeric` (precision sized for the real range) or integer minor units | `float`, `money` |
 | Flags | `boolean` | `varchar`, `int` |
 
 ### Common Patterns
@@ -63,9 +63,17 @@ CREATE INDEX idx ON users (email) WHERE deleted_at IS NULL;
 
 **RLS Policy (Optimized):**
 ```sql
+-- Supabase (auth.uid() is provided by Supabase, not by PostgreSQL)
 CREATE POLICY policy ON orders
-  USING ((SELECT auth.uid()) = user_id);  -- Wrap in SELECT!
+  USING ((SELECT auth.uid()) = user_id);  -- Wrap in SELECT: evaluated once, not per row
+
+-- Plain PostgreSQL: the app sets a transaction setting
+-- (SET LOCAL app.user_id = '...') and the policy reads it
+CREATE POLICY policy ON orders
+  USING (user_id = (SELECT current_setting('app.user_id')::bigint));
 ```
+
+Index the policy column (`user_id`). Table owners and superusers bypass RLS unless `ALTER TABLE ... FORCE ROW LEVEL SECURITY` is set; connect the app with a non-owner role.
 
 **UPSERT:**
 ```sql
@@ -78,7 +86,7 @@ DO UPDATE SET value = EXCLUDED.value;
 **Cursor Pagination:**
 ```sql
 SELECT * FROM products WHERE id > $last_id ORDER BY id LIMIT 20;
--- O(1) vs OFFSET which is O(n)
+-- Index seek to the start position; OFFSET reads and discards every skipped row
 ```
 
 **Queue Processing:**
@@ -94,17 +102,20 @@ WHERE id = (
 ### Anti-Pattern Detection
 
 ```sql
--- Find unindexed foreign keys
-SELECT conrelid::regclass, a.attname
+-- Find single-column foreign keys with no index leading on that column
+-- (an index where the column is not the first key does not help FK lookups;
+-- multi-column FKs need a manual check)
+SELECT c.conrelid::regclass AS table_name, a.attname AS column_name, c.conname
 FROM pg_constraint c
-JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
 WHERE c.contype = 'f'
+  AND cardinality(c.conkey) = 1
   AND NOT EXISTS (
     SELECT 1 FROM pg_index i
-    WHERE i.indrelid = c.conrelid AND a.attnum = ANY(i.indkey)
+    WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1]
   );
 
--- Find slow queries
+-- Find slow queries (requires pg_stat_statements)
 SELECT query, mean_exec_time, calls
 FROM pg_stat_statements
 WHERE mean_exec_time > 100
@@ -120,21 +131,24 @@ ORDER BY n_dead_tup DESC;
 ### Configuration Template
 
 ```sql
--- Connection limits (adjust for RAM)
-ALTER SYSTEM SET max_connections = 100;
-ALTER SYSTEM SET work_mem = '8MB';
+-- Connection limits (adjust for RAM; prefer a pooler such as PgBouncer over a high max_connections)
+ALTER SYSTEM SET max_connections = 100;          -- needs a server RESTART, not a reload
+ALTER SYSTEM SET work_mem = '8MB';               -- per sort/hash node, per connection: keep it modest
 
--- Timeouts
-ALTER SYSTEM SET idle_in_transaction_session_timeout = '30s';
-ALTER SYSTEM SET statement_timeout = '30s';
+-- Timeouts: set them per application role, not server-wide, so migrations,
+-- maintenance and reports are not cut off
+ALTER ROLE app_user SET statement_timeout = '30s';
+ALTER ROLE app_user SET idle_in_transaction_session_timeout = '30s';
 
--- Monitoring
+-- Monitoring: pg_stat_statements must be in shared_preload_libraries (restart), then
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 
--- Security defaults
-REVOKE ALL ON SCHEMA public FROM public;
+-- Security defaults: PostgreSQL 15+ already revokes CREATE on schema public from PUBLIC.
+-- On older versions:
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+-- (REVOKE ALL would also remove USAGE and break roles that rely on public.)
 
-SELECT pg_reload_conf();
+SELECT pg_reload_conf();                         -- applies reloadable settings only
 ```
 
 ## Related

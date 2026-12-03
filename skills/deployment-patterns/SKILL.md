@@ -96,13 +96,13 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
-RUN npm prune --production
+RUN npm prune --omit=dev
 
 # Stage 3: Production image
 FROM node:22-alpine AS runner
 WORKDIR /app
 
-RUN addgroup -g 1001 -S appgroup && adduser -S appuser -u 1001
+RUN addgroup -g 1001 -S appgroup && adduser -S -u 1001 -G appgroup appuser
 USER appuser
 
 COPY --from=builder --chown=appuser:appgroup /app/node_modules ./node_modules
@@ -222,6 +222,9 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write     # required to push to GHCR with GITHUB_TOKEN
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -252,6 +255,8 @@ jobs:
           echo "Deploying ${{ github.sha }}"
 ```
 
+Pin third-party actions to a full commit SHA rather than a moving tag, and give the workflow a minimal default `permissions:` block.
+
 ### Pipeline Stages
 
 ```
@@ -272,7 +277,8 @@ app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok" });
 });
 
-// Detailed health check (for internal monitoring)
+// Detailed health check (for internal monitoring; don't expose it publicly,
+// and give each dependency check a short timeout so the endpoint cannot hang)
 app.get("/health/detailed", async (req, res) => {
   const checks = {
     database: await checkDatabase(),
@@ -292,9 +298,10 @@ app.get("/health/detailed", async (req, res) => {
 });
 
 async function checkDatabase(): Promise<HealthCheck> {
+  const start = performance.now();
   try {
     await db.query("SELECT 1");
-    return { status: "ok", latency_ms: 2 };
+    return { status: "ok", latency_ms: Math.round(performance.now() - start) };
   } catch (err) {
     return { status: "error", message: "Database unreachable" };
   }
@@ -328,6 +335,8 @@ startupProbe:
   periodSeconds: 5
   failureThreshold: 30    # 30 * 5s = 150s max startup time
 ```
+
+Keep the liveness probe on the cheap `/health` endpoint, never on `/health/detailed`: if liveness checks the database or an external API, an outage of that dependency restarts every pod and turns a partial outage into a total one. Dependency checks belong to readiness.
 
 ## Environment Configuration
 
@@ -375,12 +384,11 @@ kubectl rollout undo deployment/app
 # Vercel: promote previous deployment
 vercel rollback
 
-# Railway: redeploy previous commit
-railway up --commit <previous-sha>
-
-# Database: rollback migration (if reversible)
-npx prisma migrate resolve --rolled-back <migration-name>
+# Railway: redeploy a previous deployment from the dashboard's deployment history
+#   (`railway up` deploys the current directory; it has no --commit option)
 ```
+
+Database rollbacks are forward migrations: write a new migration that reverses the change (see `database-migrations`). `prisma migrate resolve --rolled-back` does **not** undo anything; it only marks a failed migration as rolled back in Prisma's history after you have repaired the database. Prefer expand-contract changes so the previous app version keeps working against the new schema and an app rollback needs no database rollback.
 
 ### Rollback Checklist
 

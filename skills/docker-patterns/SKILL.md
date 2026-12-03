@@ -19,7 +19,7 @@ services:
       context: .
       target: dev                     # Use dev stage of multi-stage Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"         # Bind to loopback: published ports bypass host firewalls like ufw
     volumes:
       - .:/app                        # Bind mount for hot reload
       - /app/node_modules             # Anonymous volume -- preserves container deps
@@ -37,7 +37,7 @@ services:
   db:
     image: postgres:16-alpine
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -54,15 +54,15 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
 
   mailpit:                            # Local email testing
-    image: axllent/mailpit
+    image: axllent/mailpit            # pin a version tag, not the implicit :latest
     ports:
-      - "8025:8025"                   # Web UI
-      - "1025:1025"                   # SMTP
+      - "127.0.0.1:8025:8025"         # Web UI
+      - "127.0.0.1:1025:1025"         # SMTP
 
 volumes:
   pgdata:
@@ -91,12 +91,12 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build && npm prune --production
+RUN npm run build && npm prune --omit=dev
 
 # Stage: production (minimal image)
 FROM node:22-alpine AS production
 WORKDIR /app
-RUN addgroup -g 1001 -S appgroup && adduser -S appuser -u 1001
+RUN addgroup -g 1001 -S appgroup && adduser -S -u 1001 -G appgroup appuser
 USER appuser
 COPY --from=build --chown=appuser:appgroup /app/dist ./dist
 COPY --from=build --chown=appuser:appgroup /app/node_modules ./node_modules
@@ -258,7 +258,9 @@ services:
     environment:
       - API_KEY                  # Inherits from host environment
 
-# GOOD: Docker secrets (Swarm mode)
+# GOOD: file-based secrets (plain Compose mounts them at /run/secrets/<name>;
+# Swarm adds encrypted distribution). Prefer this to env vars for passwords:
+# env vars show up in `docker inspect` and in child processes.
 secrets:
   db_password:
     file: ./secrets/db_password.txt
@@ -519,7 +521,7 @@ docker compose build --no-cache app   # Force full rebuild
 # Clean up
 docker compose down                   # Stop and remove containers
 docker compose down -v                # Also remove volumes (DESTRUCTIVE)
-docker system prune                   # Remove unused images/containers
+docker system prune                   # Remove stopped containers, unused networks, dangling images, build cache (host-wide, DESTRUCTIVE)
 ```
 
 ### Debugging Network Issues
@@ -543,7 +545,8 @@ docker network inspect <project>_default
 # Use Kubernetes, ECS, or Docker Swarm for production multi-container workloads
 
 # BAD: Storing data in containers without volumes
-# Containers are ephemeral -- all data lost on restart without volumes
+# Data in the container's writable layer survives a restart but is lost when
+# the container is removed or recreated (e.g. `compose up` after an image change)
 
 # BAD: Running as root
 # Always create and use a non-root user
@@ -555,5 +558,9 @@ docker network inspect <project>_default
 # Separate concerns: one process per container
 
 # BAD: Putting secrets in docker-compose.yml
-# Use .env files (gitignored) or Docker secrets
+# Use .env files (gitignored) or file-based secrets
+
+# BAD: Publishing database/cache ports on all interfaces
+# "5432:5432" listens on 0.0.0.0 and Docker's iptables rules bypass ufw;
+# omit ports or bind to 127.0.0.1
 ```

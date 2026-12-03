@@ -168,7 +168,8 @@ ALTER TABLE orders DROP COLUMN legacy_status;
 -- BAD: Updates all rows in one transaction (locks table)
 UPDATE users SET normalized_email = LOWER(email);
 
--- GOOD: Batch update with progress
+-- GOOD: Batch update with progress (PostgreSQL 11+, run outside an explicit
+-- transaction block so COMMIT inside DO is allowed)
 DO $$
 DECLARE
   batch_size INT := 10000;
@@ -180,8 +181,9 @@ BEGIN
     WHERE id IN (
       SELECT id FROM users
       WHERE normalized_email IS NULL
+        AND email IS NOT NULL      -- otherwise LOWER(NULL) stays NULL and the loop never ends
+      ORDER BY id
       LIMIT batch_size
-      FOR UPDATE SKIP LOCKED
     );
     GET DIAGNOSTICS rows_updated = ROW_COUNT;
     RAISE NOTICE 'Updated % rows', rows_updated;
@@ -191,22 +193,24 @@ BEGIN
 END $$;
 ```
 
+The progress marker (`normalized_email IS NULL`) must become false for every processed row, or the loop spins forever. Avoid `SKIP LOCKED` here: the loop would stop early (zero rows updated) while locked rows still need the backfill. For very large tables prefer primary-key ranges as in the rename example above.
+
 ## Prisma (TypeScript/Node.js)
 
 ### Workflow
 
 ```bash
 # Create migration from schema changes
-npx prisma migrate dev --name add_user_avatar
+npx --no-install prisma migrate dev --name add_user_avatar
 
 # Apply pending migrations in production
-npx prisma migrate deploy
+npx --no-install prisma migrate deploy
 
 # Reset database (dev only)
-npx prisma migrate reset
+npx --no-install prisma migrate reset
 
 # Generate client after schema changes
-npx prisma generate
+npx --no-install prisma generate
 ```
 
 ### Schema Example
@@ -232,14 +236,17 @@ For operations Prisma cannot express (concurrent indexes, data backfills):
 
 ```bash
 # Create empty migration, then edit the SQL manually
-npx prisma migrate dev --create-only --name add_email_index
+npx --no-install prisma migrate dev --create-only --name add_email_index
 ```
 
 ```sql
 -- migrations/20240115_add_email_index/migration.sql
--- Prisma cannot generate CONCURRENTLY, so we write it manually
+-- Prisma cannot generate CONCURRENTLY, so we write it manually.
+-- Keep it as the only statement in its migration: CONCURRENTLY fails inside a transaction block.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);
 ```
+
+If `CREATE INDEX CONCURRENTLY` fails midway it leaves an `INVALID` index: drop it (`DROP INDEX CONCURRENTLY`) and retry instead of ignoring it.
 
 ## Drizzle (TypeScript/Node.js)
 
@@ -247,13 +254,13 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);
 
 ```bash
 # Generate migration from schema changes
-npx drizzle-kit generate
+npx --no-install drizzle-kit generate
 
 # Apply migrations
-npx drizzle-kit migrate
+npx --no-install drizzle-kit migrate
 
 # Push schema directly (dev only, no migration file)
-npx drizzle-kit push
+npx --no-install drizzle-kit push
 ```
 
 ### Schema Example
@@ -266,8 +273,8 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   name: text("name"),
   isActive: boolean("is_active").notNull().default(true),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 ```
 
@@ -306,7 +313,7 @@ export async function up(db: Kysely<any>): Promise<void> {
     .addColumn('id', 'serial', (col) => col.primaryKey())
     .addColumn('email', 'varchar(255)', (col) => col.notNull().unique())
     .addColumn('avatar_url', 'text')
-    .addColumn('created_at', 'timestamp', (col) =>
+    .addColumn('created_at', 'timestamptz', (col) =>
       col.defaultTo(sql`now()`).notNull()
     )
     .execute()
@@ -391,7 +398,9 @@ from django.db import migrations
 def backfill_display_names(apps, schema_editor):
     User = apps.get_model("accounts", "User")
     batch_size = 5000
-    users = User.objects.filter(display_name="")
+    # Exclude rows the backfill cannot change (empty username), otherwise
+    # they match forever and the loop never terminates.
+    users = User.objects.filter(display_name="").exclude(username="").order_by("pk")
     while users.exists():
         batch = list(users[:batch_size])
         for user in batch:
@@ -439,7 +448,8 @@ migrate -path migrations -database "$DATABASE_URL" up
 # Rollback last migration
 migrate -path migrations -database "$DATABASE_URL" down 1
 
-# Force version (fix dirty state)
+# Force version (clear the dirty flag) -- only after inspecting what the failed
+# migration actually applied and repairing it; forcing alone hides a half-applied change
 migrate -path migrations -database "$DATABASE_URL" force VERSION
 ```
 
@@ -448,11 +458,17 @@ migrate -path migrations -database "$DATABASE_URL" force VERSION
 ```sql
 -- migrations/000003_add_user_avatar.up.sql
 ALTER TABLE users ADD COLUMN avatar_url TEXT;
-CREATE INDEX CONCURRENTLY idx_users_avatar ON users (avatar_url) WHERE avatar_url IS NOT NULL;
 
 -- migrations/000003_add_user_avatar.down.sql
-DROP INDEX IF EXISTS idx_users_avatar;
 ALTER TABLE users DROP COLUMN IF EXISTS avatar_url;
+
+-- migrations/000004_index_user_avatar.up.sql
+-- Separate file: golang-migrate sends a multi-statement file in one go, which
+-- PostgreSQL runs as an implicit transaction, and CONCURRENTLY cannot run there.
+CREATE INDEX CONCURRENTLY idx_users_avatar ON users (avatar_url) WHERE avatar_url IS NOT NULL;
+
+-- migrations/000004_index_user_avatar.down.sql
+DROP INDEX CONCURRENTLY IF EXISTS idx_users_avatar;
 ```
 
 ## Zero-Downtime Migration Strategy

@@ -33,7 +33,7 @@ Redis is an in-memory data structure store that supports strings, hashes, lists,
 | Activity feed | List | `feed:user:456` |
 | Event stream | Stream | `events:orders` |
 | Counters / rate limits | String (INCR) | `ratelimit:user:123` |
-| Bloom filter / HLL | HyperLogLog | `hll:pageviews` |
+| Approximate unique count | HyperLogLog | `hll:pageviews` |
 
 ## Core Patterns
 
@@ -49,7 +49,7 @@ def get_product(product_id: int):
     cache_key = f"product:{product_id}"
     cached = r.get(cache_key)
 
-    if cached:
+    if cached is not None:          # an empty string or "0" is still a hit
         return json.loads(cached)
 
     product = db.query("SELECT * FROM products WHERE id = %s", product_id)
@@ -57,17 +57,20 @@ def get_product(product_id: int):
     return product
 ```
 
-### Write-Through Cache
+### Invalidate on Write
 
 ```python
 def update_product(product_id: int, data: dict):
-    # Write to DB first
+    # Write to DB first (the source of truth)
     db.execute("UPDATE products SET ... WHERE id = %s", product_id)
 
-    # Immediately update cache
-    cache_key = f"product:{product_id}"
-    r.setex(cache_key, 3600, json.dumps(data))
+    # Then delete the cache entry; the next read repopulates it from the DB.
+    # Writing `data` into the cache instead is risky: it may be a partial update,
+    # and two concurrent writers can leave the older value cached.
+    r.delete(f"product:{product_id}")
 ```
+
+A true write-through cache (writes go through a layer that updates DB and cache together) still cannot make Redis and the database atomically consistent; keep TTLs as a safety net.
 
 ### Cache Invalidation
 
@@ -93,11 +96,11 @@ def invalidate_category(category_id: int):
 ### Session Storage
 
 ```python
+import secrets
 import time
-import uuid
 
 def create_session(user_id: int, ttl: int = 86400) -> str:
-    session_id = str(uuid.uuid4())
+    session_id = secrets.token_urlsafe(32)   # CSPRNG, 256 bits
     key = f"session:{session_id}"
     pipe = r.pipeline(transaction=True)
     pipe.hset(key, mapping={
@@ -134,7 +137,10 @@ def is_rate_limited(user_id: int, limit: int = 100, window: int = 60) -> bool:
 
 ```lua
 -- sliding_window.lua
+-- All keys must be passed in KEYS (required by Redis Cluster); use a hash tag
+-- so both keys hash to the same slot, e.g. {ratelimit:42} and {ratelimit:42}:seq
 local key = KEYS[1]
+local seq_key = KEYS[2]
 local now = tonumber(ARGV[1])
 local window = tonumber(ARGV[2])
 local limit = tonumber(ARGV[3])
@@ -144,7 +150,6 @@ local count = redis.call('ZCARD', key)
 
 if count < limit then
     -- Use unique member (now + sequence) to avoid collisions within the same millisecond
-    local seq_key = key .. ':seq'
     local seq = redis.call('INCR', seq_key)
     redis.call('EXPIRE', seq_key, math.ceil(window / 1000))
     redis.call('ZADD', key, now, now .. '-' .. seq)
@@ -158,9 +163,9 @@ return 0
 sliding_window = r.register_script(open('sliding_window.lua').read())
 
 def allow_request(user_id: int) -> bool:
-    key = f"ratelimit:sliding:{user_id}"
+    key = f"{{ratelimit:sliding:{user_id}}}"      # hash tag keeps both keys in one slot
     now = int(time.time() * 1000)
-    return bool(sliding_window(keys=[key], args=[now, 60000, 100]))
+    return bool(sliding_window(keys=[key, f"{key}:seq"], args=[now, 60000, 100]))
 ```
 
 ## Distributed Locks
@@ -196,7 +201,7 @@ if token:
         release_lock("order:payment:123", token)
 ```
 
-> For multi-node setups use the `redlock-py` library which implements the full Redlock algorithm.
+> A Redis lock is advisory: if the holder pauses longer than the TTL (GC, network), another worker acquires it while the first still runs. For correctness-critical work (payments, balances) make the protected operation itself safe (database transactions and constraints, idempotency keys, or fencing tokens checked by the resource) and treat the lock as an efficiency measure. Redlock across several masters does not remove this limitation.
 
 ## Pub/Sub & Streams
 
@@ -223,11 +228,12 @@ def subscribe_events(channel: str):
 def emit(stream: str, event: dict):
     r.xadd(stream, event, maxlen=10000)  # Cap stream length
 
-# Consumer group — guarantees at-least-once delivery
+# Consumer group — at-least-once delivery: process() must be idempotent
 try:
     r.xgroup_create('events:orders', 'processor', id='0', mkstream=True)
-except Exception:
-    pass  # Group already exists
+except redis.exceptions.ResponseError as e:
+    if "BUSYGROUP" not in str(e):   # only "group already exists" is expected
+        raise
 
 def consume(stream: str, group: str, consumer: str):
     while True:
@@ -238,6 +244,8 @@ def consume(stream: str, group: str, consumer: str):
                 r.xack(stream, group, msg_id)
 ```
 
+> Messages read but not acknowledged (consumer crashed) stay in the pending list: reclaim them periodically with `XAUTOCLAIM`, and move repeatedly failing ones to a dead-letter stream.
+>
 > Prefer **Streams** over Pub/Sub when you need delivery guarantees, consumer groups, or replay.
 
 ## Key Design
@@ -269,7 +277,7 @@ stats:pageviews:2024-01-01
 | Leaderboard | 1h–24h |
 | Static/reference data | 1h–1 week |
 
-Always set a TTL. Keys without TTL accumulate indefinitely and cause memory pressure.
+Set a TTL on every cache-like key. Keys without TTL accumulate indefinitely and cause memory pressure. Durable data (queues, streams, data you cannot recompute) is the exception: give it its own instance with `noeviction` and capped sizes (`MAXLEN`).
 
 ## Connection Management
 
@@ -332,10 +340,10 @@ Set via `redis.conf`: `maxmemory-policy allkeys-lru`
 
 | Anti-Pattern | Problem | Fix |
 |---|---|---|
-| Keys with no TTL | Memory grows unbounded | Always set TTL |
+| Cache keys with no TTL | Memory grows unbounded | Set TTL on cache keys |
 | `KEYS *` in production | Blocks the server (O(N)) | Use `SCAN` cursor |
 | Storing large blobs (>100KB) | Slow serialization, memory pressure | Store reference + fetch from object store |
-| Single Redis for everything | No isolation between cache & queue | Use separate DBs or instances |
+| Single Redis for everything | Cache eviction can drop queue data; one memory pool | Separate instances for cache (`allkeys-lru`) and durable data (`noeviction`); numbered DBs share memory and eviction policy, so they do not isolate |
 | Ignoring connection pool limits | Connection exhaustion under load | Size pool to workload |
 | Not handling cache miss stampede | Thundering herd on cold start | Use locks or probabilistic early expiry |
 | `FLUSHALL` without thought | Wipes entire instance | Scope deletes by key pattern |
@@ -371,13 +379,13 @@ def get_with_lock(key: str, fetch_fn, ttl: int = 300):
 ## Examples
 
 **Add caching to a Django/Flask API endpoint:**
-Use cache-aside with `setex` and a 5-minute TTL on the response. Key on the request parameters.
+Use cache-aside with `setex` and a 5-minute TTL on the response. Key on the request parameters, and include the user or tenant in the key when the response is user-specific (otherwise one user's data is served to another).
 
 **Rate-limit an API by user:**
 Use fixed-window with `pipeline(transaction=True)` for low-traffic endpoints; use sliding-window Lua for accurate per-user throttling.
 
 **Coordinate a background job across workers:**
-Use `acquire_lock` with a TTL that exceeds the expected job duration. Always release in a `finally` block.
+Use `acquire_lock` with a TTL that exceeds the expected job duration (or extend it while working). Always release in a `finally` block, and keep the job safe to run twice (see the lock caveat above).
 
 **Fan-out notifications to multiple subscribers:**
 Use Pub/Sub for fire-and-forget. Switch to Streams if you need guaranteed delivery or replay for late consumers.
@@ -387,7 +395,7 @@ Use Pub/Sub for fire-and-forget. Switch to Streams if you need guaranteed delive
 | Pattern | When to Use |
 |---------|-------------|
 | Cache-aside | Read-heavy, tolerate slight staleness |
-| Write-through | Strong consistency required |
+| Invalidate on write | Keep cache close to the DB after updates |
 | Distributed lock | Prevent concurrent access to a resource |
 | Sliding window rate limit | Accurate per-user throttling |
 | Redis Streams | Durable event queue with consumer groups |

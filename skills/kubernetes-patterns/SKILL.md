@@ -101,7 +101,7 @@ spec:
             - containerPort: 8080
               protocol: TCP
 
-          # Resource requests AND limits are both required
+          # Requests always; memory limit always; CPU limit is a trade-off (see Resources)
           resources:
             requests:
               cpu: "100m"
@@ -208,6 +208,8 @@ livenessProbe:
   initialDelaySeconds: 60   # BAD: Arbitrary wait, race condition
 ```
 
+Keep liveness independent of dependencies: `/health` reports only whether the process is alive and responsive, while `/ready` may check the database or cache. A liveness probe that checks a database restarts every pod during a database outage. `startupProbe` is needed only for slow starters.
+
 ---
 
 ## Services and Ingress
@@ -270,6 +272,8 @@ spec:
                   number: 80
 ```
 
+The example uses the community ingress-nginx annotations. That controller has been retired upstream; for new setups prefer the Gateway API (or the ingress controller the cluster already runs) and translate the annotations accordingly.
+
 ---
 
 ## ConfigMaps and Secrets
@@ -311,11 +315,13 @@ volumeMounts:
 ### Secrets — Sensitive data
 
 ```bash
-# Create secret from literal (CLI, then store in Vault/SOPS)
+# Generate the manifest from a file (not --from-literal: the value would land in
+# shell history) and pipe it straight into encryption, then commit the sealed file
 kubectl create secret generic my-app-secrets \
-  --from-literal=db-password='s3cr3t' \
+  --from-file=db-password=./db-password.txt \
   --namespace=my-namespace \
-  --dry-run=client -o yaml | kubectl apply -f -
+  --dry-run=client -o yaml \
+  | kubeseal --format yaml > my-app-secrets.sealed.yaml     # or: sops --encrypt
 ```
 
 ```yaml
@@ -346,11 +352,15 @@ resources:
     memory: "256Mi"
 ```
 
+- Always set requests (scheduling, HPA) and a memory limit: memory is not compressible, and above the limit the container is OOM-killed.
+- Memory limit = request gives predictable behavior; a higher limit overcommits the node and risks node-pressure evictions.
+- CPU limits cause throttling even when the node is idle; many teams set CPU requests only, or generous CPU limits, for latency-sensitive services. Use CPU limits where noisy-neighbor isolation or a namespace `LimitRange`/quota requires them.
+
 **Rules of thumb:**
 
 | Workload Type | CPU Request | Memory Request | Notes |
 |---------------|-------------|----------------|-------|
-| Web API | 100–250m | 128–256Mi | Set limits 2-4x requests |
+| Web API | 100–250m | 128–256Mi | Memory limit close to request; measure before raising |
 | Worker/consumer | 250–500m | 256–512Mi | Memory limit = request for predictability |
 | JVM app | 500m–1 | 512Mi–2Gi | Allow headroom above `-Xmx` for JVM overhead |
 | Sidecar | 10–50m | 32–64Mi | Keep minimal |
@@ -496,7 +506,7 @@ spec:
 
 ## PodDisruptionBudget (PDB)
 
-Prevent too many pods going down during node drains or rolling updates:
+Limit voluntary disruptions (node drains, evictions through the Eviction API). PDBs do not apply to Deployment rolling updates (those follow `maxUnavailable`/`maxSurge`) nor to node crashes:
 
 ```yaml
 apiVersion: policy/v1
@@ -505,7 +515,8 @@ metadata:
   name: my-app-pdb
   namespace: my-namespace
 spec:
-  minAvailable: 2           # OR use maxUnavailable: 1
+  maxUnavailable: 1         # safer than minAvailable: with minAvailable >= replicas
+                            # (e.g. HPA scaled down to 2) every drain is blocked
   selector:
     matchLabels:
       app: my-app
@@ -548,11 +559,11 @@ metadata:
   name: db-migrate
   namespace: my-namespace
 spec:
-  backoffLimit: 3          # Retry up to 3 times on failure
+  backoffLimit: 3          # Retry up to 3 times on failure: the command must be idempotent
   ttlSecondsAfterFinished: 3600   # Auto-delete after 1h
   template:
     spec:
-      restartPolicy: OnFailure    # Never for Jobs (not Always)
+      restartPolicy: OnFailure    # Jobs allow OnFailure or Never, not Always
       containers:
         - name: migrate
           image: ghcr.io/org/my-app:1.0.0
@@ -571,7 +582,8 @@ metadata:
   name: cleanup-job
   namespace: my-namespace
 spec:
-  schedule: "0 2 * * *"         # 2am daily
+  schedule: "0 2 * * *"         # 02:00 daily, in timeZone below
+  timeZone: "Etc/UTC"            # without it, the kube-controller-manager's local time zone
   concurrencyPolicy: Forbid      # Don't run if previous still running
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 1
@@ -647,7 +659,7 @@ kubectl describe pod <pod-name> -n my-namespace
 # Causes: insufficient resources, no matching node selector, taint/toleration mismatch
 
 # OOMKilled: out of memory
-# Increase memory limits, check for memory leaks
+# Find the cause first (leak, unbounded cache, heap settings vs limit); raise the limit only if usage is legitimate
 kubectl describe pod <pod-name> -n my-namespace | grep -A5 "Last State"
 ```
 
@@ -702,7 +714,7 @@ containers:
     image: myapp:1.0.0
     # No resources defined
 
-# GOOD: Always set requests and limits
+# GOOD: Always set requests and a memory limit
 resources:
   requests:
     cpu: "100m"
@@ -770,10 +782,10 @@ spec:
 - [ ] Secrets managed via Sealed Secrets or External Secrets Operator
 
 ### Reliability
-- [ ] All 3 probe types configured (startup + liveness + readiness)
-- [ ] Resource requests AND limits set on every container
+- [ ] Liveness and readiness configured on separate endpoints; startupProbe for slow starters
+- [ ] Resource requests and memory limits set on every container
 - [ ] `minReplicas: 2+` for any production workload
-- [ ] PodDisruptionBudget defined for stateful or critical services
+- [ ] PodDisruptionBudget defined for stateful or critical services (prefer `maxUnavailable`)
 - [ ] `RollingUpdate` strategy with `maxUnavailable: 0`
 - [ ] HPA configured for variable-load services
 

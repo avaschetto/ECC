@@ -1,6 +1,6 @@
 ---
 name: network-bgp-diagnostics
-description: Diagnostics-only BGP troubleshooting patterns for neighbor state, route exchange, prefix policy, AS path inspection, and safe evidence collection. Use when a BGP neighbor is down, routes are missing, or prefix policy and AS path need inspection.
+description: Diagnostics-only BGP troubleshooting patterns for neighbor state, route exchange, prefix policy, AS path inspection, FRR/EVPN equivalents, and safe evidence collection. Use when a BGP neighbor is down, routes are missing, or prefix policy and AS path need inspection.
 metadata:
   origin: community
 ---
@@ -50,10 +50,15 @@ VPNv4, or EVPN. Do not assume global IPv4 unicast.
 | --- | --- |
 | Established with prefix count | Route exchange is up; inspect policy and table selection |
 | Established with zero prefixes | Check inbound policy, max-prefix, advertised routes, and AFI/SAFI |
-| Active | TCP session is not completing; check routing, source, ACLs, and peer reachability |
+| Active | TCP session is not completing; check routing, source, ACLs, peer reachability, and TCP-MD5 password mismatch |
 | Connect | TCP connection is in progress; check path and remote listener |
-| OpenSent/OpenConfirm | TCP works; check ASN, authentication, timers, capabilities, and logs |
-| Idle | Neighbor may be disabled, missing config, blocked by policy, or backoff timer |
+| OpenSent/OpenConfirm | TCP works; check ASN, router ID, timers, capabilities, and logs |
+| Idle | Neighbor may be disabled (`Idle (Admin)`), over its max-prefix limit (`Idle (PfxCt)`), missing config, blocked by policy, or in a backoff timer |
+
+TCP-MD5 authentication (RFC 2385) signs the TCP segments themselves: a password
+mismatch drops the SYNs, so the session never reaches OpenSent. Authentication
+problems show up as `Active`/`Connect` plus MD5 log messages, not as an OPEN
+failure.
 
 ## Transport Checks
 
@@ -102,17 +107,20 @@ Use AS-path regex carefully. `_65001_` matches AS 65001 as a token. Plain
 import re
 from typing import Any
 
+# Neighbor may be IPv4, IPv6, or (FRR) an interface name; the remote AS may be
+# asdot (65000.100); the last column may be a state with spaces ("Idle (Admin)")
+# or, on FRR, the prefix count followed by PfxSnt and Desc columns.
 BGP_SUMMARY_RE = re.compile(
-    r"^(?P<neighbor>\d{1,3}(?:\.\d{1,3}){3})\s+"
+    r"^(?P<neighbor>[0-9A-Fa-f:.]+|[A-Za-z][\w./-]*)\s+"
     r"(?P<version>\d+)\s+"
-    r"(?P<remote_as>\d+)\s+"
+    r"(?P<remote_as>[\d.]+)\s+"
     r"(?P<msg_rcvd>\d+)\s+"
     r"(?P<msg_sent>\d+)\s+"
     r"(?P<table_version>\d+)\s+"
     r"(?P<input_queue>\d+)\s+"
     r"(?P<output_queue>\d+)\s+"
     r"(?P<uptime>\S+)\s+"
-    r"(?P<state_or_prefixes>\S+)$",
+    r"(?P<state_or_prefixes>\S.*?)\s*$",
     re.M,
 )
 
@@ -120,24 +128,79 @@ def parse_bgp_summary(raw: str) -> list[dict[str, Any]]:
     rows = []
     for match in BGP_SUMMARY_RE.finditer(raw):
         state_or_prefixes = match.group("state_or_prefixes")
-        if state_or_prefixes.isdigit():
+        first = state_or_prefixes.split()[0]
+        if first.isdigit():
             state = "Established"
-            prefixes_received = int(state_or_prefixes)
+            prefixes_received = int(first)
         else:
-            state = state_or_prefixes
+            # Keep "Idle (Admin)" whole, drop trailing FRR columns (PfxSnt, Desc);
+            # FRR prints "(Policy)" for an eBGP peer blocked by ebgp-requires-policy
+            state = re.match(r"[^\s(]\S*(?:\s+\([^)]*\))?|\S+", state_or_prefixes).group(0)
             prefixes_received = None
         rows.append({
             "neighbor": match.group("neighbor"),
-            "remote_as": int(match.group("remote_as")),
+            "remote_as": match.group("remote_as"),
             "state": state,
             "prefixes_received": prefixes_received,
             "uptime": match.group("uptime"),
         })
+    if not rows:
+        raise ValueError("no BGP neighbors parsed; check the command and the output format")
     return rows
 ```
 
-Prefer structured parser output when available, but store raw output with the
-incident record because BGP summary formats vary by platform and address family.
+Treat an empty result as "parser or command failed", never as "no peers". Some
+platforms wrap long IPv6 neighbor lines onto two lines; those still need a
+platform-specific parser. Prefer structured parser output when available (JSON on
+FRR, see below), but store raw output with the incident record because BGP
+summary formats vary by platform and address family.
+
+## FRR And EVPN Notes
+
+On Linux routers running FRR, `vtysh` is not IOS. Several commands above do not
+exist there or mean something else:
+
+| IOS-style command | FRR / Linux equivalent |
+| --- | --- |
+| `show tcp brief \| include <peer>\|:179` | `ss -tn '( sport = :179 or dport = :179 )'` (vtysh has no `show tcp brief`) |
+| `show logging \| include BGP` | `journalctl -u frr --no-pager -n 200` (`show logging` in vtysh shows log settings, not log lines) |
+| `ping <peer> source <ip>` | `ping -c 3 -I <local-source> <peer>`; `ip route get <peer>` for the chosen path |
+| `show running-config \| section router bgp` | `vtysh -c 'show running-config'` and read the `router bgp` block |
+
+- `Established` with `(Policy)` instead of a prefix count on an eBGP neighbor:
+  since FRR 7.4 `bgp ebgp-requires-policy` is on by default, and an eBGP
+  neighbor without an inbound/outbound route-map exchanges nothing. Check for a
+  route-map on the neighbor before suspecting the peer.
+- Prefer `show bgp summary json` (also `show bgp vrf all summary json`,
+  `show bgp l2vpn evpn summary json`) over parsing the text table; peers are
+  nested under the address family and, with `vrf all`, under the VRF name.
+
+For EVPN/VXLAN fabrics, check the control plane and the data plane separately:
+
+```text
+vtysh -c 'show bgp l2vpn evpn summary'
+vtysh -c 'show evpn vni'                              # VNIs, type L2/L3, #MACs, #remote VTEPs
+vtysh -c 'show bgp l2vpn evpn vni'                    # RD/RT import/export per VNI
+vtysh -c 'show bgp l2vpn evpn route type multicast'   # type-3: one per remote VTEP per VNI
+vtysh -c 'show bgp l2vpn evpn route type macip'       # type-2: MAC/IP routes
+vtysh -c 'show bgp l2vpn evpn route type prefix'      # type-5: IP prefixes
+vtysh -c 'show evpn mac vni <vni>'
+vtysh -c 'show ip route vrf <vrf>'
+bridge fdb show dev <vxlan-device>                    # remote MACs must point at the right VTEP
+ip -d link show type vxlan                            # VNI, local VTEP address, MTU
+```
+
+- A VNI missing on one node, or `#Remote VTEPs` lower than expected: missing
+  type-3 routes; check the `l2vpn evpn` session (`neighbor X activate` in that
+  address family) and that route targets match across VTEPs.
+- A MAC known locally but not remotely: no type-2 advertisement; check
+  `advertise-all-vni`.
+- MTU: VXLAN over IPv4 adds 50 bytes. With a 1500-byte underlay the overlay MTU
+  must be 1450 or lower. Symptom: ping works, large TCP transfers stall. Test with
+  `ping -M do -s <underlay_mtu - 28> -c 3 <remote VTEP>`.
+- VXLAN uses UDP 4789 between VTEPs: a firewall dropping it leaves BGP
+  Established with a dead data plane.
+
 
 ## Change-Window Only
 
