@@ -128,6 +128,8 @@ class CalculatorTest : StringSpec({
 
 #### FunSpec (JUnit-like)
 
+With Kotest's default isolation mode (`SingleInstance`), values declared in the spec body, including mocks, are shared by all tests of the spec. Clear mocks between tests (`beforeTest { clearMocks(...) }`, as in the MockK section) or change the isolation mode, otherwise stubs and recorded calls leak between tests.
+
 ```kotlin
 class UserServiceTest : FunSpec({
     val repository = mockk<UserRepository>()
@@ -405,6 +407,8 @@ class CoroutineServiceTest : FunSpec({
             val service = SlowService()
 
             shouldThrow<TimeoutCancellationException> {
+                // withTimeout inside runTest uses virtual time: it triggers on delay(),
+                // not on real blocking work
                 withTimeout(100) {
                     service.slowOperation() // Takes > 100ms
                 }
@@ -422,6 +426,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 class FlowServiceTest : FunSpec({
@@ -444,17 +449,19 @@ class FlowServiceTest : FunSpec({
             val queries = MutableSharedFlow<String>()
 
             val results = mutableListOf<List<User>>()
-            val job = launch {
+            // backgroundScope is cancelled automatically at the end of runTest
+            backgroundScope.launch {
                 service.searchUsers(queries).collect { results.add(it) }
             }
+            runCurrent() // let the collector subscribe: a SharedFlow without replay drops emissions with no subscriber
 
             queries.emit("a")
             queries.emit("ab")
             queries.emit("abc") // Only this should trigger search
             advanceTimeBy(500)
+            runCurrent()
 
             results shouldHaveSize 1
-            job.cancel()
         }
     }
 })
@@ -479,7 +486,8 @@ class DispatcherTest : FunSpec({
             }
 
             completed shouldBe false
-            advanceTimeBy(1000)
+            advanceTimeBy(1000) // runs tasks scheduled strictly BEFORE t=1000...
+            runCurrent()        // ...so run the ones due exactly now
             completed shouldBe true
         }
     }
@@ -588,12 +596,14 @@ class ParserTest : FunSpec({
 
 #### BeforeTest / AfterTest
 
+The database here is an in-memory H2 created for the test: never point such fixtures (which drop tables and delete all rows) at a shared or production database. Give each spec its own database name: specs running in parallel against the same `jdbc:h2:mem:test` interfere with each other.
+
 ```kotlin
 class DatabaseTest : FunSpec({
     lateinit var db: Database
 
     beforeSpec {
-        db = Database.connect("jdbc:h2:mem:test;DB_CLOSE_DELAY=-1")
+        db = Database.connect("jdbc:h2:mem:${java.util.UUID.randomUUID()};DB_CLOSE_DELAY=-1")
         transaction(db) {
             SchemaUtils.create(UsersTable)
         }
@@ -636,7 +646,7 @@ class DatabaseExtension : BeforeSpecListener, AfterSpecListener {
     lateinit var db: Database
 
     override suspend fun beforeSpec(spec: Spec) {
-        db = Database.connect("jdbc:h2:mem:test;DB_CLOSE_DELAY=-1")
+        db = Database.connect("jdbc:h2:mem:${java.util.UUID.randomUUID()};DB_CLOSE_DELAY=-1")
     }
 
     override suspend fun afterSpec(spec: Spec) {
@@ -714,6 +724,8 @@ kover {
 
 ### Ktor testApplication Testing
 
+The default test `client` has no content negotiation: create a client with it before calling `body<T>()` or sending objects.
+
 ```kotlin
 class ApiRoutesTest : FunSpec({
     test("GET /users returns list") {
@@ -721,6 +733,10 @@ class ApiRoutesTest : FunSpec({
             application {
                 configureRouting()
                 configureSerialization()
+            }
+
+            val client = createClient {
+                install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) { json() }
             }
 
             val response = client.get("/users")
@@ -736,6 +752,10 @@ class ApiRoutesTest : FunSpec({
             application {
                 configureRouting()
                 configureSerialization()
+            }
+
+            val client = createClient {
+                install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) { json() }
             }
 
             val response = client.post("/users") {
@@ -770,7 +790,7 @@ class ApiRoutesTest : FunSpec({
 # Run detekt (static analysis)
 ./gradlew detekt
 
-# Run ktlint (formatting check)
+# Run ktlint (formatting check) — only if a ktlint Gradle plugin is configured
 ./gradlew ktlintCheck
 
 # Continuous testing
@@ -795,6 +815,7 @@ class ApiRoutesTest : FunSpec({
 - Skip the RED phase in TDD
 - Test private functions directly
 - Ignore flaky tests
+- Run tests that write data against shared or production databases
 
 ### Integration with CI/CD
 

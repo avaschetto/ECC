@@ -31,7 +31,7 @@ fun getUserEmail(userId: String): String {
 }
 ```
 
-**Sealed class for exhaustive results:**
+**Sealed class for exhaustive results** (in real code pick a name other than `Result`: it shadows `kotlin.Result`):
 ```kotlin
 sealed class Result<out T> {
     data class Success<T>(val data: T) : Result<T>()
@@ -228,15 +228,21 @@ val user = User().apply {
 val user = createUser(request).also { logger.info("Created user: ${it.id}") }
 
 // run: Execute a block with receiver (returns result)
-val result = connection.run {
-    prepareStatement(sql)
-    executeQuery()
+val port = config.run { if (useTls) tlsPort else plainPort }
+
+// use: JDBC resources must be closed — statement and result set leak otherwise
+val names = connection.prepareStatement("SELECT name FROM users WHERE role = ?").use { stmt ->
+    stmt.setString(1, role)
+    stmt.executeQuery().use { rs ->
+        buildList { while (rs.next()) add(rs.getString("name")) }
+    }
 }
 
 // with: Non-extension form of run
-val csv = with(StringBuilder()) {
-    appendLine("name,email")
-    users.forEach { appendLine("${it.name},${it.email}") }
+// (real CSV needs quoting of commas, quotes and newlines — use a CSV library)
+val report = with(StringBuilder()) {
+    appendLine("Users: ${users.size}")
+    users.forEach { appendLine("- ${it.name}") }
     toString()
 }
 ```
@@ -334,35 +340,47 @@ suspend fun fetchDashboard(userId: String): Dashboard =
 ### Flow for Reactive Streams
 
 ```kotlin
-// Good: Cold flow with proper error handling
-fun observeUsers(): Flow<List<User>> = flow {
-    while (currentCoroutineContext().isActive) {
-        val users = userRepository.findAll()
-        emit(users)
+// Polling flow. A trailing .catch { emit(emptyList()) } would end polling
+// forever at the first error AND present the failure as "no users":
+// handle errors per iteration and surface them.
+fun observeUsers(): Flow<UsersState> = flow {
+    while (true) {                       // delay() is cancellable, no isActive check needed
+        try {
+            emit(UsersState.Loaded(userRepository.findAll()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.error("Error observing users", e)
+            emit(UsersState.Error(e.message))
+        }
         delay(5.seconds)
     }
-}.catch { e ->
-    logger.error("Error observing users", e)
-    emit(emptyList())
 }
 
-// Good: Flow operators
-fun searchUsers(query: Flow<String>): Flow<List<User>> =
+// Flow operators: catch inside mapLatest so one failed search does not end the stream
+fun searchUsers(query: Flow<String>): Flow<SearchState> =
     query
         .debounce(300.milliseconds)
         .distinctUntilChanged()
         .filter { it.length >= 2 }
-        .mapLatest { q -> userRepository.search(q) }
-        .catch { emit(emptyList()) }
+        .mapLatest { q ->
+            try {
+                SearchState.Results(userRepository.search(q))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SearchState.Error(e.message)
+            }
+        }
 ```
 
 ### Cancellation and Cleanup
 
 ```kotlin
-// Good: Respect cancellation
+// Good: Respect cancellation in CPU-bound loops
 suspend fun processItems(items: List<Item>) {
     items.forEach { item ->
-        ensureActive() // Check cancellation before expensive work
+        currentCoroutineContext().ensureActive() // a plain suspend fun has no CoroutineScope receiver
         processItem(item)
     }
 }
@@ -591,8 +609,10 @@ detekt {
 ### Result Type for Domain Operations
 
 ```kotlin
-// Good: Use Kotlin's Result or a custom sealed class
-suspend fun createUser(request: CreateUserRequest): Result<User> = runCatching {
+// Good: Use Kotlin's Result or a custom sealed class.
+// In suspend code do not use runCatching: it also catches CancellationException
+// and turns cancellation into an ordinary failure.
+suspend fun createUser(request: CreateUserRequest): Result<User> = try {
     require(request.name.isNotBlank()) { "Name cannot be blank" }
     require('@' in request.email) { "Invalid email format" }
 
@@ -602,7 +622,11 @@ suspend fun createUser(request: CreateUserRequest): Result<User> = runCatching {
         email = Email(request.email),
     )
     userRepository.save(user)
-    user
+    Result.success(user)
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(e)
 }
 
 // Good: Chain results
@@ -673,9 +697,14 @@ val (active, inactive) = users.partition { it.isActive }
 // Bad: Force-unwrapping nullable types
 val name = user!!.name
 
-// Bad: Platform type leakage from Java
-fun getLength(s: String) = s.length // Safe
-fun getLength(s: String?) = s?.length ?: 0 // Handle nulls from Java
+// Bad: Platform type leakage from Java — `String!` is treated as non-null
+// and throws NPE at runtime if Java returns null
+val name = javaUser.getName()          // inferred String! (platform type)
+fun nameLength() = javaUser.getName().length
+
+// Good: declare the nullability at the boundary
+val safeName: String? = javaUser.getName()
+fun safeNameLength() = javaUser.getName()?.length ?: 0
 
 // Bad: Mutable data classes
 data class MutableUser(var name: String, var email: String)

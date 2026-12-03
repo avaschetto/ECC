@@ -243,9 +243,12 @@ fun Application.configureAuthentication() {
                     .withIssuer(jwtIssuer)
                     .build()
             )
+            // The verifier already checks signature, issuer and audience, and rejects
+            // expired tokens only *if* they carry `exp`. Require `exp` and the claims you use.
             validate { credential ->
-                if (credential.payload.audience.contains(jwtAudience)) {
-                    JWTPrincipal(credential.payload)
+                val payload = credential.payload
+                if (payload.expiresAt != null && !payload.getClaim("userId").isMissing) {
+                    JWTPrincipal(payload)
                 } else {
                     null
                 }
@@ -257,7 +260,10 @@ fun Application.configureAuthentication() {
     }
 }
 
-// Extracting user from JWT
+// The HMAC secret must be long and random (at least 256 bits for HS256), come
+// from a secret store or environment, and never be logged or committed.
+
+// Extracting user from JWT (AuthenticationException is an application class, define it)
 fun ApplicationCall.userId(): String =
     principal<JWTPrincipal>()
         ?.payload
@@ -302,18 +308,22 @@ fun Route.authRoutes() {
 
 ## Status Pages (Error Handling)
 
+`AuthenticationException`, `AuthorizationException` and `ValidationException` below are application classes (define them); `NotFoundException` is in `io.ktor.server.plugins`. Do not echo internal exception messages to clients: map only exceptions you raise deliberately with client-safe messages, and log the rest.
+
 ```kotlin
 // plugins/StatusPages.kt
 fun Application.configureStatusPages() {
     install(StatusPages) {
-        exception<ContentTransformationException> { call, cause ->
+        exception<ContentTransformationException> { call, _ ->
             call.respond(
                 HttpStatusCode.BadRequest,
-                ApiResponse.error<Unit>("Invalid request body: ${cause.message}"),
+                ApiResponse.error<Unit>("Invalid request body"),
             )
         }
 
-        exception<IllegalArgumentException> { call, cause ->
+        // Validation errors raised on purpose by the application. Do not map
+        // IllegalArgumentException here: library and application bugs throw it too.
+        exception<ValidationException> { call, cause ->
             call.respond(
                 HttpStatusCode.BadRequest,
                 ApiResponse.error<Unit>(cause.message ?: "Bad request"),
@@ -358,11 +368,14 @@ fun Application.configureStatusPages() {
 
 ## CORS Configuration
 
+List exact origins; never combine `anyHost()` with `allowCredentials = true`. Keep development origins out of the production configuration:
+
 ```kotlin
 // plugins/CORS.kt
 fun Application.configureCORS() {
+    val isDev = environment.config.propertyOrNull("ktor.development")?.getString() == "true"
     install(CORS) {
-        allowHost("localhost:3000")
+        if (isDev) allowHost("localhost:3000")
         allowHost("example.com", schemes = listOf("https"))
         allowHeader(HttpHeaders.ContentType)
         allowHeader(HttpHeaders.Authorization)
@@ -403,6 +416,8 @@ fun Application.configureDI() {
 }
 ```
 
+Install Koin once per application. The "Reading Config" section below builds the database module from configuration: merge it into this `configureDI()` instead of installing Koin a second time.
+
 ### Using Koin in Routes
 
 ```kotlin
@@ -441,31 +456,26 @@ class UserServiceTest : FunSpec(), KoinTest {
 }
 ```
 
-## Request Validation
+Throw a dedicated exception for validation failures instead of `require()`: `require` throws `IllegalArgumentException`, which library and application bugs also throw, so mapping it to 400 would hide server errors and leak their messages. Ktor also has a `RequestValidation` plugin.
 
 ```kotlin
-// Validate request data in routes
+class ValidationException(message: String) : RuntimeException(message)
+
+fun CreateUserRequest.validate() {
+    fun check(condition: Boolean, message: String) { if (!condition) throw ValidationException(message) }
+    check(name.isNotBlank(), "Name is required")
+    check(name.length <= 100, "Name must be 100 characters or less")
+    check(email.matches(Regex(".+@.+\\..+")), "Invalid email format")
+}
+
 fun Route.userRoutes() {
     val userService by inject<UserService>()
 
     post("/users") {
-        val request = call.receive<CreateUserRequest>()
-
-        // Validate
-        require(request.name.isNotBlank()) { "Name is required" }
-        require(request.name.length <= 100) { "Name must be 100 characters or less" }
-        require(request.email.matches(Regex(".+@.+\\..+"))) { "Invalid email format" }
-
+        val request = call.receive<CreateUserRequest>().also { it.validate() }
         val user = userService.create(request)
         call.respond(HttpStatusCode.Created, ApiResponse.ok(user))
     }
-}
-
-// Or use a validation extension
-fun CreateUserRequest.validate() {
-    require(name.isNotBlank()) { "Name is required" }
-    require(name.length <= 100) { "Name must be 100 characters or less" }
-    require(email.matches(Regex(".+@.+\\..+"))) { "Invalid email format" }
 }
 ```
 
@@ -484,28 +494,46 @@ fun Application.configureWebSockets() {
 fun Route.chatRoutes() {
     val connections = Collections.synchronizedSet<Connection>(LinkedHashSet())
 
-    webSocket("/chat") {
-        val thisConnection = Connection(this)
-        connections += thisConnection
-
-        try {
-            send("Connected! Users online: ${connections.size}")
-
-            for (frame in incoming) {
-                frame as? Frame.Text ?: continue
-                val text = frame.readText()
-                val message = ChatMessage(thisConnection.name, text)
-
-                // Snapshot under lock to avoid ConcurrentModificationException
-                val snapshot = synchronized(connections) { connections.toList() }
-                snapshot.forEach { conn ->
-                    conn.session.send(Json.encodeToString(message))
-                }
+    // Browsers send cookies on cross-site WebSocket handshakes and CORS does not
+    // apply: authenticate the socket and check the Origin header (cross-site
+    // WebSocket hijacking).
+    authenticate("jwt") {
+        webSocket("/chat") {
+            val origin = call.request.headers[HttpHeaders.Origin]
+            if (origin != "https://example.com") {
+                close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Origin not allowed"))
+                return@webSocket
             }
-        } catch (e: Exception) {
-            logger.error("WebSocket error", e)
-        } finally {
-            connections -= thisConnection
+
+            val thisConnection = Connection(this)
+            connections += thisConnection
+
+            try {
+                send("Connected! Users online: ${connections.size}")
+
+                for (frame in incoming) {
+                    frame as? Frame.Text ?: continue
+                    val text = frame.readText()
+                    val payload = Json.encodeToString(ChatMessage(thisConnection.name, text))
+
+                    // Snapshot under lock to avoid ConcurrentModificationException
+                    val snapshot = synchronized(connections) { connections.toList() }
+                    snapshot.forEach { conn ->
+                        // One dead or slow peer must not end this sender's loop.
+                        try {
+                            conn.session.send(payload)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            connections -= conn
+                        }
+                    }
+                }
+            } catch (e: ClosedReceiveChannelException) {
+                // normal close
+            } finally {
+                connections -= thisConnection
+            }
         }
     }
 }
@@ -531,6 +559,11 @@ class UserRoutesTest : FunSpec({
                 install(Koin) { modules(testModule) }
                 configureSerialization()
                 configureRouting()
+            }
+
+            // The default `client` has no content negotiation: needed for body<T>()
+            val client = createClient {
+                install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) { json() }
             }
 
             val response = client.get("/users")
@@ -652,6 +685,8 @@ jwt:
 
 database:
   url: ${DATABASE_URL}
+  username: ${DATABASE_USER}
+  password: ${DATABASE_PASSWORD}
   driver: "org.postgresql.Driver"
   maxPoolSize: 10
 ```
@@ -663,12 +698,18 @@ fun Application.configureDI() {
     val dbUrl = environment.config.property("database.url").getString()
     val dbDriver = environment.config.property("database.driver").getString()
     val maxPoolSize = environment.config.property("database.maxPoolSize").getString().toInt()
+    val dbUser = environment.config.property("database.username").getString()
+    val dbPassword = environment.config.property("database.password").getString()
 
     install(Koin) {
-        modules(module {
-            single { DatabaseConfig(dbUrl, dbDriver, maxPoolSize) }
-            single { DatabaseFactory.create(get()) }
-        })
+        modules(
+            module {
+                // named arguments: DatabaseConfig(url, driver, username, password, maxPoolSize)
+                single { DatabaseConfig(url = dbUrl, driver = dbDriver, username = dbUser, password = dbPassword, maxPoolSize = maxPoolSize) }
+                single { DatabaseFactory.create(get()) }
+            },
+            appModule,
+        )
     }
 }
 ```

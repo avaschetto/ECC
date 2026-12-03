@@ -67,8 +67,8 @@ Use the output format below. Only report issues with >80% confidence.
 ### Coroutines & Flows (HIGH)
 
 - **GlobalScope usage** — Must use structured scopes (`viewModelScope`, `coroutineScope`)
-- **Catching CancellationException** — Must rethrow or not catch; swallowing breaks cancellation
-- **Missing `withContext` for IO** — Database/network calls on `Dispatchers.Main`
+- **Catching CancellationException** — Must rethrow or not catch; swallowing breaks cancellation (also indirectly via `catch (e: Exception)` or `runCatching` around suspend calls)
+- **Blocking calls on `Dispatchers.Main` or `Dispatchers.Default`** — JDBC, file I/O, `Thread.sleep`, blocking SDKs need `withContext(Dispatchers.IO)`. Room, Retrofit and Ktor suspend APIs are already main-safe; do not flag them
 - **StateFlow with mutable state** — Using mutable collections inside StateFlow (must copy)
 - **Flow collection in `init {}`** — Should use `stateIn()` or launch in scope
 - **Missing `WhileSubscribed`** — `stateIn(scope, SharingStarted.Eagerly)` when `WhileSubscribed` is appropriate
@@ -79,26 +79,17 @@ try { fetchData() } catch (e: Exception) { log(e) }
 
 // GOOD — preserves cancellation
 try { fetchData() } catch (e: CancellationException) { throw e } catch (e: Exception) { log(e) }
-// or use runCatching and check
+// runCatching has the same problem as the BAD example: it catches CancellationException too
 ```
 
 ### Compose (HIGH)
 
-- **Unstable parameters** — Composables receiving mutable types cause unnecessary recomposition
+- **Unstable parameters** — Composables receiving mutable types cause unnecessary recomposition. With the Compose compiler for Kotlin 2.0.20+, strong skipping is on by default and lambdas are remembered automatically, so flag instability only where compiler reports or profiling show unnecessary recomposition (or when strong skipping is disabled)
 - **Side effects outside LaunchedEffect** — Network/DB calls must be in `LaunchedEffect` or ViewModel
 - **NavController passed deep** — Pass lambdas instead of `NavController` references
 - **Missing `key()` in LazyColumn** — Items without stable keys cause poor performance
 - **`remember` with missing keys** — Computation not recalculated when dependencies change
-- **Object allocation in parameters** — Creating objects inline causes recomposition
-
-```kotlin
-// BAD — new lambda every recomposition
-Button(onClick = { viewModel.doThing(item.id) })
-
-// GOOD — stable reference
-val onClick = remember(item.id) { { viewModel.doThing(item.id) } }
-Button(onClick = onClick)
-```
+- **Expensive work in composition** — filtering or sorting large lists without `remember(inputs)` or `derivedStateOf`
 
 ### Kotlin Idioms (MEDIUM)
 
@@ -112,7 +103,7 @@ Button(onClick = onClick)
 ### Android Specific (MEDIUM)
 
 - **Context leaks** — Storing `Activity` or `Fragment` references in singletons/ViewModels
-- **Missing ProGuard rules** — Serialized classes without `@Keep` or ProGuard rules
+- **Missing ProGuard/R8 rules** — classes accessed by reflection (Gson, Moshi reflection, custom reflection) without `@Keep` or keep rules; kotlinx.serialization ships its own rules for generated serializers
 - **Hardcoded strings** — User-facing strings not in `strings.xml` or Compose resources
 - **Missing lifecycle handling** — Collecting Flows in Activities without `repeatOnLifecycle`
 

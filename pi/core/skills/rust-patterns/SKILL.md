@@ -335,15 +335,19 @@ for msg in rx {
 use tokio::time::Duration;
 
 async fn fetch_with_timeout(url: &str) -> Result<String> {
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        reqwest::get(url),
-    )
+    // The timeout wraps the whole request, body included: wrapping only
+    // `reqwest::get` stops at the headers and leaves `.text()` unbounded.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let response = reqwest::get(url)
+            .await
+            .context("request failed")?
+            .error_for_status() // reqwest returns Ok for 4xx/5xx responses
+            .context("server returned an error status")?;
+        let body = response.text().await.context("failed to read body")?;
+        Ok::<String, anyhow::Error>(body)
+    })
     .await
     .context("request timed out")?
-    .context("request failed")?;
-
-    response.text().await.context("failed to read body")
 }
 
 // Spawn concurrent tasks
@@ -466,7 +470,7 @@ cargo bench              # Run benchmarks
 | Parse, don't validate | Convert unstructured data to typed structs at the boundary |
 | Newtype for type safety | Wrap primitives in newtypes to prevent argument swaps |
 | Prefer iterators over loops | Declarative chains are clearer and often faster |
-| `#[must_use]` on Results | Ensure callers handle return values |
+| `#[must_use]` on non-`Result` return values | `Result` is already `#[must_use]`; annotate functions whose other return values are easy to ignore by mistake (clippy flags `#[must_use]` on a function returning `Result` as `double_must_use`) |
 | `Cow` for flexible ownership | Avoid allocations when borrowing suffices |
 | Exhaustive matching | No wildcard `_` for business-critical enums |
 | Minimal `pub` surface | Use `pub(crate)` for internal APIs |
@@ -497,4 +501,4 @@ async fn bad_async() {
 }
 ```
 
-**Remember**: If it compiles, it's probably correct — but only if you avoid `unwrap()`, minimize `unsafe`, and let the type system work for you.
+**Remember**: The compiler rules out memory-safety bugs and data races, not logic errors. Avoid `unwrap()`, minimize `unsafe`, let the type system encode invariants, and still test the behavior.

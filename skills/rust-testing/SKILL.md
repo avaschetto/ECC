@@ -111,7 +111,10 @@ assert_eq!(2 + 2, 4);                                    // Equality
 assert_ne!(2 + 2, 5);                                    // Inequality
 assert!(vec![1, 2, 3].contains(&2));                     // Boolean
 assert_eq!(value, 42, "expected 42 but got {value}");    // Custom message
-assert!((0.1_f64 + 0.2 - 0.3).abs() < f64::EPSILON);   // Float comparison
+// Float comparison: use a tolerance scaled to the magnitude. f64::EPSILON is the
+// spacing of floats near 1.0, not a general-purpose tolerance.
+let (a, b) = (0.1_f64 + 0.2, 0.3_f64);
+assert!((a - b).abs() <= 1e-12 * a.abs().max(b.abs()));
 ```
 
 ## Error and Panic Testing
@@ -131,7 +134,7 @@ fn parse_returns_error_for_invalid_input() {
 
 #[test]
 fn parse_succeeds_for_valid_input() -> Result<(), Box<dyn std::error::Error>> {
-    let config = parse_config(r#"{"port": 8080}"#)?;
+    let config = parse_config("port = 8080")?; // TOML, as in the doc test below
     assert_eq!(config.port, 8080);
     Ok(()) // Test fails if any ? returns Err
 }
@@ -328,7 +331,7 @@ fn service_returns_user_when_found() {
     mock.expect_find_by_id()
         .with(eq(42))
         .times(1)
-        .returning(|_| Some(User { id: 42, name: "Alice".into() }));
+        .returning(|_| Some(User::new("Alice", "alice@example.com").unwrap()));
 
     let service = UserService::new(Box::new(mock));
     let user = service.get_user(42).unwrap();
@@ -371,22 +374,24 @@ pub fn add(a: i32, b: i32) -> i32 {
 ///
 /// Returns `Err` if the input is not valid TOML.
 ///
-/// ```no_run
+/// ```
 /// use my_crate::parse_config;
 ///
 /// let config = parse_config(r#"port = 8080"#).unwrap();
 /// assert_eq!(config.port, 8080);
 /// ```
 ///
-/// ```no_run
+/// ```
 /// use my_crate::parse_config;
 ///
 /// assert!(parse_config("}{invalid").is_err());
 /// ```
 pub fn parse_config(input: &str) -> Result<Config, ParseError> {
-    todo!()
+    toml::from_str(input).map_err(ParseError::from)
 }
 ```
+
+A plain doc-test block is compiled **and run**. ` ```no_run ` is compiled but not executed, so its assertions never run: use it only for examples that would touch the network or filesystem. ` ```ignore ` is not compiled at all.
 
 ## Benchmarking with Criterion
 
@@ -402,7 +407,8 @@ harness = false
 
 ```rust
 // benches/benchmark.rs
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
+use std::hint::black_box; // stable since Rust 1.66; criterion's re-export is deprecated in newer releases
 
 fn fibonacci(n: u64) -> u64 {
     match n {

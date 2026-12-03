@@ -21,6 +21,9 @@ Patterns for integrating Apple's on-device language model into apps using the Fo
 Always check model availability before creating a session:
 
 ```swift
+import FoundationModels
+import SwiftUI
+
 struct GenerativeView: View {
     private var model = SystemLanguageModel.default
 
@@ -35,7 +38,7 @@ struct GenerativeView: View {
         case .unavailable(.modelNotReady):
             Text("Model is downloading or not ready")
         case .unavailable(let other):
-            Text("Model unavailable: \(other)")
+            Text("Model unavailable: \(String(describing: other))")
         }
     }
 }
@@ -50,14 +53,14 @@ let response = try await session.respond(to: "What's a good month to visit Paris
 print(response.content)
 
 // Multi-turn: reuse session for conversation context
-let session = LanguageModelSession(instructions: """
+let chef = LanguageModelSession(instructions: """
     You are a cooking assistant.
     Provide recipe suggestions based on ingredients.
     Keep suggestions brief and practical.
     """)
 
-let first = try await session.respond(to: "I have chicken and rice")
-let followUp = try await session.respond(to: "What about a vegetarian option?")
+let first = try await chef.respond(to: "I have chicken and rice")
+let followUp = try await chef.respond(to: "What about a vegetarian option?")
 ```
 
 Key points for instructions:

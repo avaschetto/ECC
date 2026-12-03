@@ -7,6 +7,8 @@ description: Swift 6.2 Approachable Concurrency — single-threaded by default, 
 
 Patterns for adopting Swift 6.2's concurrency model where code runs single-threaded by default and concurrency is introduced explicitly. Eliminates common data-race errors without sacrificing performance.
 
+> **These behaviors are opt-in.** A Swift 6.2 compiler does not enable them by itself. Nonisolated async functions running on the caller's actor is the upcoming feature `NonisolatedNonsendingByDefault` (SE-0461), and MainActor default isolation is a per-module setting (SE-0466). Xcode 26 enables them in new app templates ("Approachable Concurrency" and "Default Actor Isolation" build settings); existing projects and Swift packages keep their previous behavior until the settings are changed.
+
 ## When to Activate
 
 - Migrating Swift 5.x or 6.0/6.1 projects to Swift 6.2
@@ -18,10 +20,10 @@ Patterns for adopting Swift 6.2's concurrency model where code runs single-threa
 
 ## Core Problem: Implicit Background Offloading
 
-In Swift 6.1 and earlier, async functions could be implicitly offloaded to background threads, causing data-race errors even in seemingly safe code:
+Without SE-0461 (Swift 6.1 and earlier, or Swift 6.2 without `NonisolatedNonsendingByDefault`), a `nonisolated` async function always runs on the global concurrent executor, even when called from the main actor. This causes data-race errors even in seemingly safe code:
 
 ```swift
-// Swift 6.1: ERROR
+// Without NonisolatedNonsendingByDefault: ERROR
 @MainActor
 final class StickerModel {
     let photoProcessor = PhotoProcessor()
@@ -35,10 +37,10 @@ final class StickerModel {
 }
 ```
 
-Swift 6.2 fixes this: async functions stay on the calling actor by default.
+Swift 6.2 fixes this when `NonisolatedNonsendingByDefault` is enabled: nonisolated async functions stay on the calling actor. You can also opt in per declaration with `nonisolated(nonsending)`.
 
 ```swift
-// Swift 6.2: OK — async stays on MainActor, no data race
+// Swift 6.2 with NonisolatedNonsendingByDefault: OK — async stays on MainActor, no data race
 @MainActor
 final class StickerModel {
     let photoProcessor = PhotoProcessor()
@@ -82,7 +84,7 @@ struct ImageExporter {
 }
 
 // ERROR — nonisolated context can't use MainActor conformance
-nonisolated struct ImageExporter {
+nonisolated struct OtherExporter {
     var items: [any Exportable]
 
     mutating func add(_ item: StickerModel) {
@@ -96,7 +98,7 @@ nonisolated struct ImageExporter {
 Protect global/static state with MainActor:
 
 ```swift
-// Swift 6.1: ERROR — non-Sendable type may have shared mutable state
+// Swift 6 language mode: ERROR — non-Sendable type may have shared mutable state
 final class StickerLibrary {
     static let shared: StickerLibrary = .init()  // Error
 }
@@ -163,10 +165,11 @@ processedPhotos[item.id] = await processor.extractSticker(data: data, with: item
 ```
 
 To use `@concurrent`:
-1. Mark the containing type as `nonisolated`
+1. Make the function `async` (`@concurrent` applies only to async functions and implies `nonisolated`)
 2. Add `@concurrent` to the function
-3. Add `async` if not already asynchronous
-4. Add `await` at call sites
+3. Make its parameters and result `Sendable` (or `sending`): they cross an isolation boundary
+4. Under MainActor default isolation, mark the containing type (or the member) `nonisolated` so it is not inferred `@MainActor`
+5. Add `await` at call sites
 
 ## Key Design Decisions
 
@@ -205,7 +208,8 @@ To use `@concurrent`:
 - Keeping legacy `DispatchQueue` patterns when actors provide the same safety
 - Skipping `model.availability` checks in concurrency-related Foundation Models code
 - Fighting the compiler — if it reports a data race, the code has a real concurrency issue
-- Assuming all async code runs in the background (Swift 6.2 default: stays on calling actor)
+- Assuming all async code runs in the background (with `NonisolatedNonsendingByDefault` it stays on the calling actor)
+- Assuming a Swift 6.2 compiler enables these behaviors by itself — check the build settings
 
 ## When to Use
 

@@ -228,8 +228,10 @@ HStack {
 
 ```swift
 Image("myImage")
-    .widgetAccentedRenderingMode(.monochrome)
+    .widgetAccentedRenderingMode(.accented)
 ```
+
+`widgetAccentedRenderingMode(_:)` takes a `WidgetAccentedRenderingMode`: `.accented`, `.desaturated`, `.accentedDesaturated` or `.fullColor`. There is no `.monochrome` case.
 
 ### Container Background
 

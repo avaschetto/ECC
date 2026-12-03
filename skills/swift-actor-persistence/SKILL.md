@@ -23,26 +23,37 @@ Patterns for building thread-safe data persistence layers using Swift actors. Co
 The actor model guarantees serialized access — no data races, enforced by the compiler.
 
 ```swift
-public actor LocalRepository<T: Codable & Identifiable> where T.ID == String {
-    private var cache: [String: T] = [:]
+import Foundation
+
+public enum RepositoryError: Error {
+    case corruptFile(URL, underlying: Error)
+}
+
+public actor LocalRepository<T: Codable & Identifiable & Sendable> where T.ID == String {
+    private var cache: [String: T]
     private let fileURL: URL
 
-    public init(directory: URL = .documentsDirectory, filename: String = "data.json") {
+    public init(directory: URL = .documentsDirectory, filename: String = "data.json") throws {
         self.fileURL = directory.appendingPathComponent(filename)
-        // Synchronous load during init (actor isolation not yet active)
-        self.cache = Self.loadSynchronously(from: fileURL)
+        // Synchronous load during init (actor isolation not yet active).
+        // A missing file is an empty store; a corrupt file is an error.
+        self.cache = try Self.loadSynchronously(from: fileURL)
     }
 
     // MARK: - Public API
 
     public func save(_ item: T) throws {
-        cache[item.id] = item
-        try persistToFile()
+        var next = cache
+        next[item.id] = item
+        try persist(next)   // write first...
+        cache = next        // ...then update the cache, so a failed write leaves both unchanged
     }
 
     public func delete(_ id: String) throws {
-        cache[id] = nil
-        try persistToFile()
+        var next = cache
+        next[id] = nil
+        try persist(next)
+        cache = next
     }
 
     public func find(by id: String) -> T? {
@@ -55,17 +66,25 @@ public actor LocalRepository<T: Codable & Identifiable> where T.ID == String {
 
     // MARK: - Private
 
-    private func persistToFile() throws {
-        let data = try JSONEncoder().encode(Array(cache.values))
+    private func persist(_ items: [String: T]) throws {
+        let data = try JSONEncoder().encode(Array(items.values))
         try data.write(to: fileURL, options: .atomic)
     }
 
-    private static func loadSynchronously(from url: URL) -> [String: T] {
-        guard let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([T].self, from: data) else {
+    private static func loadSynchronously(from url: URL) throws -> [String: T] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
             return [:]
         }
-        return Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        do {
+            let items = try JSONDecoder().decode([T].self, from: data)
+            // Duplicate IDs in the file: keep the last one instead of trapping.
+            return Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        } catch {
+            throw RepositoryError.corruptFile(url, underlying: error)
+        }
     }
 }
 ```
@@ -75,13 +94,13 @@ public actor LocalRepository<T: Codable & Identifiable> where T.ID == String {
 All calls are automatically async due to actor isolation:
 
 ```swift
-let repository = LocalRepository<Question>()
+let repository = try LocalRepository<Question>()
 
 // Read — fast O(1) lookup from in-memory cache
 let question = await repository.find(by: "q-001")
 let allQuestions = await repository.loadAll()
 
-// Write — updates cache and persists to file atomically
+// Write — persists to file atomically, then updates the cache
 try await repository.save(newQuestion)
 try await repository.delete("q-001")
 ```
@@ -89,12 +108,13 @@ try await repository.delete("q-001")
 ### Combining with @Observable ViewModel
 
 ```swift
+@MainActor
 @Observable
 final class QuestionListViewModel {
     private(set) var questions: [Question] = []
     private let repository: LocalRepository<Question>
 
-    init(repository: LocalRepository<Question> = LocalRepository()) {
+    init(repository: LocalRepository<Question>) {
         self.repository = repository
     }
 
@@ -116,8 +136,10 @@ final class QuestionListViewModel {
 | Actor (not class + lock) | Compiler-enforced thread safety, no manual synchronization |
 | In-memory cache + file persistence | Fast reads from cache, durable writes to disk |
 | Synchronous init loading | Avoids async initialization complexity |
+| Corrupt file throws instead of loading empty | An empty cache would overwrite the user's data on the next save |
+| Write, then update the cache | A failed write does not leave memory ahead of disk |
 | Dictionary keyed by ID | O(1) lookups by identifier |
-| Generic over `Codable & Identifiable` | Reusable across any model type |
+| Generic over `Codable & Identifiable & Sendable` | Reusable across any model type; `Sendable` is required to return `T` across the actor boundary in Swift 6 |
 | Atomic file writes (`.atomic`) | Prevents partial writes on crash |
 
 ## Best Practices
@@ -130,6 +152,8 @@ final class QuestionListViewModel {
 
 ## Anti-Patterns to Avoid
 
+- `try?` on load, which turns a corrupt file into an empty store (data loss on the next save)
+- `Dictionary(uniqueKeysWithValues:)` on data read from disk (traps on duplicate keys)
 - Using `DispatchQueue` or `NSLock` instead of actors for new Swift concurrency code
 - Exposing the internal cache dictionary to external callers
 - Making the file URL configurable without validation

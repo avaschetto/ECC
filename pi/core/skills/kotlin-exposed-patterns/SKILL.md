@@ -20,7 +20,17 @@ Comprehensive patterns for database access with JetBrains Exposed ORM, including
 
 ## How It Works
 
-Exposed provides two query styles: DSL for direct SQL-like expressions and DAO for entity lifecycle management. HikariCP manages a pool of reusable database connections configured via `HikariConfig`. Flyway runs versioned SQL migration scripts at startup to keep the schema in sync. All database operations run inside `newSuspendedTransaction` blocks for coroutine safety and atomicity. The repository pattern wraps Exposed queries behind an interface so business logic stays decoupled from the data layer and tests can use an in-memory H2 database.
+Exposed provides two query styles: DSL for direct SQL-like expressions and DAO for entity lifecycle management. HikariCP manages a pool of reusable database connections configured via `HikariConfig`. Flyway runs versioned SQL migration scripts at startup to keep the schema in sync. All database operations run inside transaction blocks for atomicity; from coroutines use `newSuspendedTransaction` **on `Dispatchers.IO`**, because JDBC calls block the thread and, without a context argument, the block runs on the caller's dispatcher. The repository pattern wraps Exposed queries behind an interface so business logic stays decoupled from the data layer; integration tests should run against the same database engine as production (for example PostgreSQL via Testcontainers).
+
+A helper for the examples:
+
+```kotlin
+// JDBC blocks: never run it on Dispatchers.Default or Main
+suspend fun <T> dbQuery(db: Database? = null, block: suspend Transaction.() -> T): T =
+    newSuspendedTransaction(Dispatchers.IO, db) { block() }
+```
+
+The short examples write `newSuspendedTransaction { }` for brevity; in real code use `dbQuery` (or pass `Dispatchers.IO` and the `Database`).
 
 ## Examples
 
@@ -104,7 +114,11 @@ fun runMigrations(config: DatabaseConfig) {
     Flyway.configure()
         .dataSource(config.url, config.username, config.password)
         .locations("classpath:db/migration")
-        .baselineOnMigrate(true)
+        // baselineOnMigrate(true) on a non-empty database without a history table
+        // marks it as baselined and SKIPS the migrations up to the baseline version:
+        // pointed at the wrong database it silently does nothing. Enable it only
+        // deliberately, once, when adopting Flyway on an existing schema.
+        .baselineOnMigrate(false)
         .load()
         .migrate()
 }
@@ -136,7 +150,7 @@ CREATE TABLE users (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_users_email ON users(email);
+-- email already has an index through its UNIQUE constraint: no extra index needed
 CREATE INDEX idx_users_role ON users(role);
 ```
 
@@ -156,7 +170,8 @@ object UsersTable : UUIDTable("users") {
 }
 
 object OrdersTable : UUIDTable("orders") {
-    val userId = uuid("user_id").references(UsersTable.id)
+    // reference() gives Column<EntityID<UUID>>, required by DAO referencedOn/referrersOn
+    val userId = reference("user_id", UsersTable)
     val status = enumerationByName<OrderStatus>("status", 20)
     val totalAmount = long("total_amount")
     val currency = varchar("currency", 3)
@@ -164,7 +179,7 @@ object OrdersTable : UUIDTable("orders") {
 }
 
 object OrderItemsTable : UUIDTable("order_items") {
-    val orderId = uuid("order_id").references(OrdersTable.id, onDelete = ReferenceOption.CASCADE)
+    val orderId = reference("order_id", OrdersTable, onDelete = ReferenceOption.CASCADE)
     val productId = uuid("product_id")
     val quantity = integer("quantity")
     val unitPrice = long("unit_price")
@@ -175,8 +190,8 @@ object OrderItemsTable : UUIDTable("order_items") {
 
 ```kotlin
 object UserRolesTable : Table("user_roles") {
-    val userId = uuid("user_id").references(UsersTable.id, onDelete = ReferenceOption.CASCADE)
-    val roleId = uuid("role_id").references(RolesTable.id, onDelete = ReferenceOption.CASCADE)
+    val userId = reference("user_id", UsersTable, onDelete = ReferenceOption.CASCADE)
+    val roleId = reference("role_id", RolesTable, onDelete = ReferenceOption.CASCADE)
     override val primaryKey = PrimaryKey(userId, roleId)
 }
 ```
@@ -249,7 +264,7 @@ suspend fun findOrdersWithUser(userId: UUID): List<OrderWithUser> =
     newSuspendedTransaction {
         (OrdersTable innerJoin UsersTable)
             .selectAll()
-            .where { OrdersTable.userId eq userId }
+            .where { OrdersTable.userId eq EntityID(userId, UsersTable) }
             .orderBy(OrdersTable.createdAt, SortOrder.DESC)
             .map { row ->
                 OrderWithUser(
@@ -261,15 +276,14 @@ suspend fun findOrdersWithUser(userId: UUID): List<OrderWithUser> =
             }
     }
 
-// Aggregation
+// Aggregation — keep the expression in a val and read the row with the same instance
 suspend fun countUsersByRole(): Map<Role, Long> =
     newSuspendedTransaction {
+        val userCount = UsersTable.id.count()
         UsersTable
-            .select(UsersTable.role, UsersTable.id.count())
+            .select(UsersTable.role, userCount)
             .groupBy(UsersTable.role)
-            .associate { row ->
-                row[UsersTable.role] to row[UsersTable.id.count()]
-            }
+            .associate { row -> row[UsersTable.role] to row[userCount] }
     }
 
 // Subqueries
@@ -313,18 +327,26 @@ data class Page<T>(
     val hasPrevious: Boolean get() = page > 1
 }
 
-suspend fun findUsersPaginated(page: Int, limit: Int): Page<UserRow> =
-    newSuspendedTransaction {
+suspend fun findUsersPaginated(page: Int, limit: Int): Page<UserRow> {
+    // Validate input from the request: page 0 or a negative limit would give a
+    // negative OFFSET (SQL error), a huge limit would load the whole table.
+    val safePage = page.coerceAtLeast(1)
+    val safeLimit = limit.coerceIn(1, 100)
+    return newSuspendedTransaction {
         val total = UsersTable.selectAll().count()
         val data = UsersTable.selectAll()
-            .orderBy(UsersTable.createdAt, SortOrder.DESC)
-            .limit(limit)
-            .offset(((page - 1) * limit).toLong())
+            // unique tie-breaker so rows with equal createdAt do not move between pages
+            .orderBy(UsersTable.createdAt to SortOrder.DESC, UsersTable.id to SortOrder.DESC)
+            .limit(safeLimit)
+            .offset((safePage - 1).toLong() * safeLimit)
             .map { it.toUser() }
 
-        Page(data = data, total = total, page = page, limit = limit)
+        Page(data = data, total = total, page = safePage, limit = safeLimit)
     }
+}
 ```
+
+OFFSET pagination reads and discards all skipped rows; for deep pages or large tables use keyset pagination (`WHERE (created_at, id) < (:lastCreatedAt, :lastId)`).
 
 ### Batch Operations
 
@@ -339,10 +361,15 @@ suspend fun insertUsers(users: List<CreateUserRequest>): List<UUID> =
         }.map { it[UsersTable.id].value }
     }
 
-// Upsert (insert or update on conflict)
+// Upsert (insert or update on conflict on email)
 suspend fun upsertUser(id: UUID, name: String, email: String) {
     newSuspendedTransaction {
-        UsersTable.upsert(UsersTable.email) {
+        UsersTable.upsert(
+            UsersTable.email,
+            // Without this, the UPDATE branch also overwrites the primary key of the
+            // existing row with the new id (breaking or failing on foreign keys).
+            onUpdateExclude = listOf(UsersTable.id, UsersTable.createdAt),
+        ) {
             it[UsersTable.id] = EntityID(id, UsersTable)
             it[UsersTable.name] = name
             it[UsersTable.email] = email
@@ -428,46 +455,57 @@ suspend fun updateUser(id: UUID, request: UpdateUserRequest): User? =
 ### Suspend Transaction Support
 
 ```kotlin
-// Good: Use newSuspendedTransaction for coroutine support
-suspend fun performDatabaseOperation(): Result<User> =
-    runCatching {
-        newSuspendedTransaction {
-            val user = UserEntity.new {
-                name = "Alice"
-                email = "alice@example.com"
-            }
-            // All operations in this block are atomic
-            user.toModel()
-        }
+// All operations in the block commit or roll back together.
+// Do not wrap suspend code in runCatching: it also catches CancellationException.
+suspend fun createAlice(): User =
+    dbQuery {
+        UserEntity.new {
+            name = "Alice"
+            email = "alice@example.com"
+        }.toModel()
     }
+```
 
-// Good: Nested transactions with savepoints
+### Money and Concurrent Updates
+
+Atomicity is not isolation. A read-modify-write such as `from.balance -= amount` under READ COMMITTED loses updates when two transfers run concurrently (both read the same balance, both write). For balances, update atomically in SQL with a guard, or lock the rows first:
+
+```kotlin
+// AccountsTable(id, balance: long) — amounts in minor units (cents), never floating point
 suspend fun transferFunds(fromId: UUID, toId: UUID, amount: Long) {
-    newSuspendedTransaction {
-        val from = UserEntity.findById(fromId) ?: throw NotFoundException("User $fromId not found")
-        val to = UserEntity.findById(toId) ?: throw NotFoundException("User $toId not found")
+    require(amount > 0) { "amount must be positive" }
+    require(fromId != toId) { "same account" }
+    dbQuery {
+        // Atomic conditional debit: succeeds only if funds are sufficient
+        val debited = AccountsTable.update({
+            (AccountsTable.id eq fromId) and (AccountsTable.balance greaterEq amount)
+        }) {
+            it[AccountsTable.balance] = AccountsTable.balance - amount
+        }
+        if (debited == 0) throw InsufficientFundsException(fromId)
 
-        // Debit
-        from.balance -= amount
-        // Credit
-        to.balance += amount
-
-        // Both succeed or both fail
+        val credited = AccountsTable.update({ AccountsTable.id eq toId }) {
+            it[AccountsTable.balance] = AccountsTable.balance + amount
+        }
+        if (credited == 0) throw NotFoundException("Account $toId not found") // rolls back the debit
     }
 }
 ```
+
+Alternative: `SELECT ... FOR UPDATE` on both rows (Exposed `.forUpdate()`; lock in a fixed order, for example by id, to avoid deadlocks) and then compute. Either way, add a database `CHECK (balance >= 0)` as a last line of defence, record each movement in a ledger table, and make the operation idempotent (a client-supplied transfer id with a unique constraint) so retries do not apply it twice.
 
 ### Transaction Isolation
 
 ```kotlin
 suspend fun readCommittedQuery(): List<User> =
-    newSuspendedTransaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
+    newSuspendedTransaction(Dispatchers.IO, transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
         UserEntity.all().map { it.toModel() }
     }
 
 suspend fun serializableOperation() {
-    newSuspendedTransaction(transactionIsolation = Connection.TRANSACTION_SERIALIZABLE) {
-        // Strictest isolation level for critical operations
+    newSuspendedTransaction(Dispatchers.IO, transactionIsolation = Connection.TRANSACTION_SERIALIZABLE) {
+        // Strictest isolation: the database may abort with a serialization failure
+        // (PostgreSQL SQLSTATE 40001) — the caller must retry the whole transaction
     }
 }
 ```
@@ -497,7 +535,7 @@ class ExposedUserRepository(
 ) : UserRepository {
 
     override suspend fun findById(id: UUID): User? =
-        newSuspendedTransaction(db = database) {
+        newSuspendedTransaction(Dispatchers.IO, database) {
             UsersTable.selectAll()
                 .where { UsersTable.id eq id }
                 .map { it.toUser() }
@@ -505,26 +543,29 @@ class ExposedUserRepository(
         }
 
     override suspend fun findByEmail(email: String): User? =
-        newSuspendedTransaction(db = database) {
+        newSuspendedTransaction(Dispatchers.IO, database) {
             UsersTable.selectAll()
                 .where { UsersTable.email eq email }
                 .map { it.toUser() }
                 .singleOrNull()
         }
 
-    override suspend fun findAll(page: Int, limit: Int): Page<User> =
-        newSuspendedTransaction(db = database) {
+    override suspend fun findAll(page: Int, limit: Int): Page<User> {
+        val safePage = page.coerceAtLeast(1)
+        val safeLimit = limit.coerceIn(1, 100)
+        return newSuspendedTransaction(Dispatchers.IO, database) {
             val total = UsersTable.selectAll().count()
             val data = UsersTable.selectAll()
-                .orderBy(UsersTable.createdAt, SortOrder.DESC)
-                .limit(limit)
-                .offset(((page - 1) * limit).toLong())
+                .orderBy(UsersTable.createdAt to SortOrder.DESC, UsersTable.id to SortOrder.DESC)
+                .limit(safeLimit)
+                .offset((safePage - 1).toLong() * safeLimit)
                 .map { it.toUser() }
-            Page(data = data, total = total, page = page, limit = limit)
+            Page(data = data, total = total, page = safePage, limit = safeLimit)
         }
+    }
 
     override suspend fun search(query: String): List<User> =
-        newSuspendedTransaction(db = database) {
+        newSuspendedTransaction(Dispatchers.IO, database) {
             val sanitized = escapeLikePattern(query.lowercase())
             UsersTable.selectAll()
                 .where {
@@ -536,7 +577,7 @@ class ExposedUserRepository(
         }
 
     override suspend fun create(request: CreateUserRequest): User =
-        newSuspendedTransaction(db = database) {
+        newSuspendedTransaction(Dispatchers.IO, database) {
             UsersTable.insert {
                 it[name] = request.name
                 it[email] = request.email
@@ -545,22 +586,27 @@ class ExposedUserRepository(
         }
 
     override suspend fun update(id: UUID, request: UpdateUserRequest): User? =
-        newSuspendedTransaction(db = database) {
+        newSuspendedTransaction(Dispatchers.IO, database) {
             val updated = UsersTable.update({ UsersTable.id eq id }) {
                 request.name?.let { name -> it[UsersTable.name] = name }
                 request.email?.let { email -> it[UsersTable.email] = email }
                 it[updatedAt] = CurrentTimestampWithTimeZone
             }
-            if (updated > 0) findById(id) else null
+            // Read back in THIS transaction. Calling findById() here would open a
+            // second transaction (another connection) that cannot see the
+            // uncommitted update.
+            if (updated > 0) {
+                UsersTable.selectAll().where { UsersTable.id eq id }.single().toUser()
+            } else null
         }
 
     override suspend fun delete(id: UUID): Boolean =
-        newSuspendedTransaction(db = database) {
+        newSuspendedTransaction(Dispatchers.IO, database) {
             UsersTable.deleteWhere { UsersTable.id eq id } > 0
         }
 
     override suspend fun count(): Long =
-        newSuspendedTransaction(db = database) {
+        newSuspendedTransaction(Dispatchers.IO, database) {
             UsersTable.selectAll().count()
         }
 
@@ -580,9 +626,11 @@ class ExposedUserRepository(
 
 ### JSONB with kotlinx.serialization
 
+Prefer the official `exposed-json` module (already in the dependencies below), which provides `json<T>()` and `jsonb<T>()` columns. The hand-written column below is only for projects that cannot add that module; do not define it under the same name alongside `exposed-json`, the two `jsonb` functions clash:
+
 ```kotlin
-// Custom column type for JSONB
-inline fun <reified T : Any> Table.jsonb(
+// Custom column type for JSONB (PostgreSQL only) — only without exposed-json
+inline fun <reified T : Any> Table.customJsonb(
     name: String,
     json: Json,
 ): Column<T> = registerColumn(name, object : ColumnType<T>() {
@@ -613,27 +661,33 @@ data class UserMetadata(
 )
 
 object UsersTable : UUIDTable("users") {
-    val metadata = jsonb<UserMetadata>("metadata", Json.Default).nullable()
+    val metadata = customJsonb<UserMetadata>("metadata", Json.Default).nullable()
 }
 ```
 
 ## Testing with Exposed
 
-### In-Memory Database for Tests
+### Integration Tests
+
+H2 in `MODE=PostgreSQL` is not PostgreSQL: `JSONB`, `gen_random_uuid()`, `TIMESTAMPTZ` semantics, `ON CONFLICT`, locking and LIKE escaping differ, and `SchemaUtils.create` builds a schema that can drift from the Flyway migrations used in production. The `UsersTable` above (with a `JSONB` column) does not even create on H2. Run repository tests against a real PostgreSQL in a throwaway container (Testcontainers) and create the schema with the same Flyway migrations. Never point tests at a shared or production database: the tests below delete all rows.
 
 ```kotlin
 class UserRepositoryTest : FunSpec({
     lateinit var database: Database
     lateinit var repository: UserRepository
 
+    // Disposable PostgreSQL started for this spec only
+    val postgres = PostgreSQLContainer("postgres:16-alpine").apply { start() }
+    afterSpec { postgres.stop() }
+
     beforeSpec {
-        database = Database.connect(
-            url = "jdbc:h2:mem:test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
-            driver = "org.h2.Driver",
+        val config = DatabaseConfig(
+            url = postgres.jdbcUrl,
+            username = postgres.username,
+            password = postgres.password,
         )
-        transaction(database) {
-            SchemaUtils.create(UsersTable)
-        }
+        runMigrations(config)            // same schema as production
+        database = DatabaseFactory.create(config)
         repository = ExposedUserRepository(database)
     }
 
@@ -698,7 +752,7 @@ dependencies {
     implementation("org.flywaydb:flyway-database-postgresql:10.22.0")
 
     // Testing
-    testImplementation("com.h2database:h2:2.3.232")
+    testImplementation("org.testcontainers:postgresql:1.20.4")
 }
 ```
 
@@ -707,7 +761,7 @@ dependencies {
 | Pattern | Description |
 |---------|-------------|
 | `object Table : UUIDTable("name")` | Define table with UUID primary key |
-| `newSuspendedTransaction { }` | Coroutine-safe transaction block |
+| `newSuspendedTransaction(Dispatchers.IO, db) { }` | Suspend transaction block on the IO dispatcher |
 | `Table.selectAll().where { }` | Query with conditions |
 | `Table.insertAndGetId { }` | Insert and return generated ID |
 | `Table.update({ condition }) { }` | Update matching rows |
@@ -717,4 +771,4 @@ dependencies {
 | `orderBy` / `limit` / `offset` | Sort and paginate |
 | `count()` / `sum()` / `avg()` | Aggregation functions |
 
-**Remember**: Use the DSL style for simple queries and the DAO style when you need entity lifecycle management. Always use `newSuspendedTransaction` for coroutine support, and wrap database operations behind a repository interface for testability.
+**Remember**: Use the DSL style for simple queries and the DAO style when you need entity lifecycle management. From coroutines, run transactions with `newSuspendedTransaction` on `Dispatchers.IO`, keep a whole unit of work inside one transaction, wrap database operations behind a repository interface, and test against the production database engine.

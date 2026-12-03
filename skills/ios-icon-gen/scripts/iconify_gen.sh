@@ -32,6 +32,29 @@ require_value() {
     fi
 }
 
+# Asset names end up in file paths and in Contents.json: allow a safe subset only.
+validate_asset_name() {
+    if [[ ! "$1" =~ ^[A-Za-z0-9_-]+$ ]]; then
+        echo "ERROR: invalid asset name '$1' (letters, digits, _ and - only)" >&2
+        exit 1
+    fi
+}
+
+# <collection>:<icon-name>, lowercase letters, digits and dashes (also used in file paths).
+validate_icon_id() {
+    if [[ ! "$1" =~ ^[a-z0-9]+(-[a-z0-9]+)*:[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+        echo "ERROR: invalid icon id '$1' (expected <collection>:<icon-name>, e.g. mdi:receipt-text-outline)" >&2
+        exit 1
+    fi
+}
+
+validate_color() {
+    if [[ ! "$1" =~ ^[0-9A-Fa-f]{6}$ ]]; then
+        echo "ERROR: --color must be a 6-digit hex code without # (e.g. 007AFF)" >&2
+        exit 1
+    fi
+}
+
 usage() {
     cat <<'EOF'
 Usage:
@@ -72,7 +95,7 @@ search_icons() {
         case "$1" in
             --prefix) require_value --prefix "${2-}"; prefix="$2"; shift 2 ;;
             --limit) require_value --limit "${2-}"; LIMIT="$2"; shift 2 ;;
-            *) shift ;;
+            *) echo "ERROR: unknown option '$1'" >&2; exit 1 ;;
         esac
     done
 
@@ -80,7 +103,7 @@ search_icons() {
     encoded_query="$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1]))" "$query")"
     local url="${API_BASE}/search?query=${encoded_query}&limit=${LIMIT}"
     if [[ -n "$prefix" ]]; then
-        url="${url}&prefix=${prefix}"
+        url="${url}&prefix=$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$prefix")"
     fi
 
     local response
@@ -124,6 +147,7 @@ for k in popular:
 
 preview_icon() {
     local icon_id="$1"
+    validate_icon_id "$icon_id"
     local collection="${icon_id%%:*}"
     local name="${icon_id#*:}"
     local url="${API_BASE}/${collection}/${name}.svg?width=136&height=136&color=%23${COLOR}"
@@ -149,9 +173,13 @@ generate_icon() {
             --size) require_value --size "${2-}"; SIZE="$2"; shift 2 ;;
             --color) require_value --color "${2-}"; COLOR="$2"; shift 2 ;;
             --output) require_value --output "${2-}"; OUTPUT="$2"; shift 2 ;;
-            *) shift ;;
+            *) echo "ERROR: unknown option '$1'" >&2; exit 1 ;;
         esac
     done
+
+    validate_icon_id "$icon_id"
+    validate_asset_name "$asset_name"
+    validate_color "$COLOR"
 
     local collection="${icon_id%%:*}"
     local name="${icon_id#*:}"
@@ -174,7 +202,10 @@ generate_icon() {
         local png_file="${imageset_dir}/${asset_name}${suffix}.png"
 
         curl "${CURL_OPTS[@]}" "$svg_url" -o "$svg_file" || { echo "ERROR: Failed to download icon '${icon_id}'"; exit 1; }
-        sips -s format png "$svg_file" --out "$png_file" >/dev/null 2>&1 || echo "WARNING: sips conversion may have failed for ${svg_file}"
+        if ! sips -s format png "$svg_file" --out "$png_file" >/dev/null 2>&1 || [[ ! -s "$png_file" ]]; then
+            echo "ERROR: sips could not convert ${svg_file} to PNG" >&2
+            exit 1
+        fi
         rm "$svg_file"
 
         echo "  ${asset_name}${suffix}.png (${px}x${px})"

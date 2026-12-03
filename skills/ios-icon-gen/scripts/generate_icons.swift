@@ -195,6 +195,13 @@ if args.count < 3 || args.contains("--help") || args.contains("-h") {
 let symbolName = args[1]
 let assetName = args[2]
 
+// Asset names end up in file paths and in Contents.json: allow a safe subset only.
+let allowedAssetChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+guard !assetName.isEmpty, assetName.unicodeScalars.allSatisfy({ allowedAssetChars.contains($0) }) else {
+    fputs("ERROR: asset name may contain only letters, digits, _ and -\n", stderr)
+    exit(1)
+}
+
 var baseSize: CGFloat = 68
 var colorHex = "8E8E93"
 var weightName = "thin"
@@ -235,7 +242,8 @@ while i < args.count {
         i += 2
         continue
     default:
-        fputs("WARNING: Unknown option \(args[i])\n", stderr)
+        fputs("ERROR: Unknown option \(args[i])\n", stderr)
+        exit(1)
     }
     i += 1
 }

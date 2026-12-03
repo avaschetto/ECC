@@ -28,17 +28,21 @@ Choose the simplest wrapper that fits:
 | `@Observable` class + `@State` | Owned model with multiple properties |
 | `@Observable` class (no wrapper) | Read-only reference passed from parent |
 | `@Bindable` | Two-way binding to an `@Observable` property |
-| `@Environment` | Shared dependencies injected via `.environment()` |
+| `@Environment` | Shared dependencies injected via `.environment()` (reading an `@Observable` type that no ancestor injected crashes at runtime) |
 
 ### @Observable ViewModel
 
 Use `@Observable` (not `ObservableObject`) — it tracks property-level changes so SwiftUI only re-renders views that read the changed property:
 
+A view model that drives UI belongs on the main actor, and load errors should not be turned into an empty list (the user would see "no items" instead of a failure):
+
 ```swift
+@MainActor
 @Observable
 final class ItemListViewModel {
     private(set) var items: [Item] = []
     private(set) var isLoading = false
+    private(set) var errorMessage: String?
     var searchText = ""
 
     private let repository: any ItemRepository
@@ -50,7 +54,14 @@ final class ItemListViewModel {
     func load() async {
         isLoading = true
         defer { isLoading = false }
-        items = (try? await repository.fetchAll()) ?? []
+        do {
+            items = try await repository.fetchAll()
+            errorMessage = nil
+        } catch is CancellationError {
+            // The view went away; keep the current state
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }
 ```
@@ -61,7 +72,7 @@ final class ItemListViewModel {
 struct ItemListView: View {
     @State private var viewModel: ItemListViewModel
 
-    init(viewModel: ItemListViewModel = ItemListViewModel()) {
+    init(viewModel: ItemListViewModel) {
         _viewModel = State(initialValue: viewModel)
     }
 
@@ -75,6 +86,8 @@ struct ItemListView: View {
     }
 }
 ```
+
+`@State` keeps the *first* instance for the view's lifetime, but the view's `init` (and a default argument such as `= ItemListViewModel()`) runs again every time the parent re-evaluates its body, creating and discarding a model each time. Keep model initializers cheap and side-effect free, or create the model in the owner and pass it in.
 
 ### Environment Injection
 
@@ -247,11 +260,12 @@ Use `#Preview` macro with inline mock data for fast iteration:
 
 ## Anti-Patterns to Avoid
 
-- Using `ObservableObject` / `@Published` / `@StateObject` / `@EnvironmentObject` in new code — migrate to `@Observable`
+- Using `ObservableObject` / `@Published` / `@StateObject` / `@EnvironmentObject` in new code — migrate to `@Observable` (requires iOS 17 / macOS 14; older deployment targets still need `ObservableObject`)
 - Putting async work directly in `body` or `init` — use `.task {}` or explicit load methods
 - Creating view models as `@State` inside child views that don't own the data — pass from parent instead
 - Using `AnyView` type erasure — prefer `@ViewBuilder` or `Group` for conditional views
 - Ignoring `Sendable` requirements when passing data to/from actors
+- `try?` that turns load failures into an empty state
 
 ## References
 

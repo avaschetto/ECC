@@ -28,13 +28,14 @@ You are an expert C++ build error resolution specialist. Your mission is to fix 
 
 ## Diagnostic Commands
 
-Run these in order:
-
 ```bash
-cmake --build build 2>&1 | head -100
+# Configure first only if build/ is not configured yet
 cmake -B build -S . 2>&1 | tail -30
-clang-tidy src/*.cpp -- -std=c++17 2>/dev/null || echo "clang-tidy not available"
-cppcheck --enable=all src/ 2>/dev/null || echo "cppcheck not available"
+# Build and read the FIRST error: later errors are often consequences of it
+cmake --build build 2>&1 | head -100
+# Static analysis with the project's compile_commands.json (correct standard and flags)
+clang-tidy -p build src/file.cpp 2>/dev/null || echo "clang-tidy not available"
+cppcheck --enable=warning,portability src/ 2>/dev/null || echo "cppcheck not available"
 ```
 
 ## Resolution Workflow
@@ -55,7 +56,8 @@ cppcheck --enable=all src/ 2>/dev/null || echo "cppcheck not available"
 | `no matching function for call` | Wrong argument types | Fix types or add overload |
 | `expected ';'` | Syntax error | Fix syntax |
 | `use of undeclared identifier` | Missing include or typo | Add `#include` or fix name |
-| `multiple definition of` | Duplicate symbol | Use `inline`, move to .cpp, or add include guard |
+| `multiple definition of` (linker) | Non-inline function or variable defined in a header included by several `.cpp` files | Mark it `inline` or move the definition to one `.cpp` (include guards do not help: they work only within one translation unit) |
+| `redefinition of` (compiler) | Header included twice in one translation unit | Add an include guard or `#pragma once` |
 | `cannot convert X to Y` | Type mismatch | Add cast or fix types |
 | `incomplete type` | Forward declaration used where full type needed | Add `#include` |
 | `template argument deduction failed` | Wrong template args | Fix template parameters |
@@ -73,7 +75,7 @@ cmake --build build --clean-first
 ## Key Principles
 
 - **Surgical fixes only** -- don't refactor, just fix the error
-- **Never** suppress warnings with `#pragma` without approval
+- **Never** suppress warnings or errors (`#pragma`, `-w`, `-fpermissive`, removing `-Werror`) without approval
 - **Never** change function signatures unless necessary
 - Fix root cause over suppressing symptoms
 - One fix at a time, verify after each

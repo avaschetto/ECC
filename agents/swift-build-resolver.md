@@ -33,10 +33,11 @@ Run these in order:
 ```bash
 swift build 2>&1
 if command -v swiftlint >/dev/null 2>&1; then swiftlint lint --quiet 2>&1; else echo "[info] swiftlint not installed - skipping lint"; fi
-swift package resolve 2>&1
 swift package show-dependencies 2>&1
 swift test 2>&1
 ```
+
+`swift package resolve` can contact the network and rewrite `Package.resolved`; run it only when dependency resolution is the actual problem, and say that it changes the lockfile.
 
 For Xcode projects:
 
@@ -69,7 +70,7 @@ xcodebuild -showBuildSettings 2>&1 | grep -E 'SWIFT_VERSION|CODE_SIGN|PRODUCT_BU
 | `missing return in closure expected to return 'X'` | Incomplete closure body | Add explicit return statement |
 | `expression is 'async' but is not marked with 'await'` | Missing `await` | Add `await` keyword |
 | `non-sendable type 'X' passed in implicitly asynchronous call` | Sendable violation | Add `Sendable` conformance or restructure |
-| `actor-isolated property cannot be referenced from non-isolated context` | Actor isolation mismatch | Add `await`, mark caller as `async`, or use `nonisolated` |
+| `actor-isolated property cannot be referenced from non-isolated context` | Actor isolation mismatch | Add `await` and mark caller as `async`; `nonisolated` only for immutable, `Sendable` members (it cannot make mutable actor state accessible) |
 | `reference to captured var 'X' in concurrently-executing code` | Captured mutable state | Use `let` copy before closure or actor |
 | `ambiguous use of 'X'` | Multiple matching declarations | Use fully qualified name or explicit type annotation |
 | `circular reference` | Recursive type or protocol | Break cycle with indirect enum or protocol |
@@ -83,14 +84,15 @@ xcodebuild -showBuildSettings 2>&1 | grep -E 'SWIFT_VERSION|CODE_SIGN|PRODUCT_BU
 # Check resolved dependency versions
 cat Package.resolved | head -40
 
-# Clear package caches
+# Clear package caches (deletes .build and re-downloads dependencies;
+# rewrites Package.resolved if pins are missing) - ask before running
 swift package reset
 swift package resolve
 
 # Show full dependency tree
 swift package show-dependencies --format json
 
-# Update a specific dependency
+# Update a specific dependency (changes Package.resolved) - ask before running
 swift package update <PackageName>
 
 # Check for version conflicts

@@ -23,6 +23,10 @@ Patterns for making Swift code testable by abstracting external dependencies (fi
 Each protocol handles exactly one external concern.
 
 ```swift
+import Foundation
+
+public enum Purpose: Sendable { case sync, cache }
+
 // File system access
 public protocol FileSystemProviding: Sendable {
     func containerURL(for purpose: Purpose) -> URL?
@@ -48,6 +52,7 @@ public protocol BookmarkStorageProviding: Sendable {
 public struct DefaultFileSystemProvider: FileSystemProviding {
     public init() {}
 
+    // Apple documents that url(forUbiquityContainerIdentifier:) can block: do not call it on the main thread.
     public func containerURL(for purpose: Purpose) -> URL? {
         FileManager.default.url(forUbiquityContainerIdentifier: nil)
     }
@@ -72,38 +77,63 @@ public struct DefaultFileAccessor: FileAccessorProviding {
 
 ### 3. Create Mock Implementations for Testing
 
+A mock used from an actor is called from another isolation domain, so it must really be thread-safe. Marking a class with unprotected mutable state `@unchecked Sendable` only silences the compiler and leaves a data race. Guard the state with a lock (`Mutex` from the Synchronization module on iOS 18 / macOS 15 and later, or `NSLock` with `@unchecked Sendable` on older targets):
+
 ```swift
-public final class MockFileAccessor: FileAccessorProviding, @unchecked Sendable {
-    public var files: [URL: Data] = [:]
-    public var readError: Error?
-    public var writeError: Error?
+import Foundation
+import Synchronization
+
+public final class MockFileAccessor: FileAccessorProviding {
+    private struct State {
+        var files: [URL: Data] = [:]
+        var readError: Error?
+        var writeError: Error?
+    }
+    private let state = Mutex(State())   // Mutex is Sendable, so the class is too
 
     public init() {}
 
+    public func setFile(_ data: Data, at url: URL) { state.withLock { $0.files[url] = data } }
+    public func failReads(with error: Error?) { state.withLock { $0.readError = error } }
+    public func failWrites(with error: Error?) { state.withLock { $0.writeError = error } }
+
     public func read(from url: URL) throws -> Data {
-        if let error = readError { throw error }
-        guard let data = files[url] else {
-            throw CocoaError(.fileReadNoSuchFile)
+        try state.withLock { s in
+            if let error = s.readError { throw error }
+            guard let data = s.files[url] else { throw CocoaError(.fileReadNoSuchFile) }
+            return data
         }
-        return data
     }
 
     public func write(_ data: Data, to url: URL) throws {
-        if let error = writeError { throw error }
-        files[url] = data
+        try state.withLock { s in
+            if let error = s.writeError { throw error }
+            s.files[url] = data
+        }
     }
 
     public func fileExists(at url: URL) -> Bool {
-        files[url] != nil
+        state.withLock { $0.files[url] != nil }
     }
+}
+
+public struct MockFileSystemProvider: FileSystemProviding {
+    public let url: URL?
+    public init(containerURL: URL?) { self.url = containerURL }
+    public func containerURL(for purpose: Purpose) -> URL? { url }
 }
 ```
 
 ### 4. Inject Dependencies with Default Parameters
 
-Production code uses defaults; tests inject mocks.
+Production code uses defaults; tests inject **every** dependency explicitly, otherwise a forgotten parameter silently uses the real file system or iCloud.
 
 ```swift
+public enum SyncError: Error, Equatable {
+    case containerNotAvailable
+    case readFailed
+}
+
 public actor SyncManager {
     private let fileSystem: FileSystemProviding
     private let fileAccessor: FileAccessorProviding
@@ -116,14 +146,17 @@ public actor SyncManager {
         self.fileAccessor = fileAccessor
     }
 
-    public func sync() async throws {
+    public func loadData() throws -> Data {
         guard let containerURL = fileSystem.containerURL(for: .sync) else {
             throw SyncError.containerNotAvailable
         }
-        let data = try fileAccessor.read(
-            from: containerURL.appendingPathComponent("data.json")
-        )
-        // Process data...
+        do {
+            return try fileAccessor.read(
+                from: containerURL.appendingPathComponent("data.json")
+            )
+        } catch {
+            throw SyncError.readFailed
+        }
     }
 }
 ```
@@ -131,47 +164,62 @@ public actor SyncManager {
 ### 5. Write Tests with Swift Testing
 
 ```swift
+import Foundation
 import Testing
+
+let testContainer = URL(fileURLWithPath: "/test-container")
+let testURL = testContainer.appendingPathComponent("data.json")
 
 @Test("Sync manager handles missing container")
 func testMissingContainer() async {
-    let mockFileSystem = MockFileSystemProvider(containerURL: nil)
-    let manager = SyncManager(fileSystem: mockFileSystem)
+    let manager = SyncManager(
+        fileSystem: MockFileSystemProvider(containerURL: nil),
+        fileAccessor: MockFileAccessor()
+    )
 
     await #expect(throws: SyncError.containerNotAvailable) {
-        try await manager.sync()
+        try await manager.loadData()
     }
 }
 
 @Test("Sync manager reads data correctly")
 func testReadData() async throws {
+    let testData = Data("{}".utf8)
     let mockFileAccessor = MockFileAccessor()
-    mockFileAccessor.files[testURL] = testData
+    mockFileAccessor.setFile(testData, at: testURL)
 
-    let manager = SyncManager(fileAccessor: mockFileAccessor)
+    let manager = SyncManager(
+        fileSystem: MockFileSystemProvider(containerURL: testContainer),
+        fileAccessor: mockFileAccessor
+    )
     let result = try await manager.loadData()
 
-    #expect(result == expectedData)
+    #expect(result == testData)
 }
 
 @Test("Sync manager handles read errors gracefully")
 func testReadError() async {
     let mockFileAccessor = MockFileAccessor()
-    mockFileAccessor.readError = CocoaError(.fileReadCorruptFile)
+    mockFileAccessor.failReads(with: CocoaError(.fileReadCorruptFile))
 
-    let manager = SyncManager(fileAccessor: mockFileAccessor)
+    let manager = SyncManager(
+        fileSystem: MockFileSystemProvider(containerURL: testContainer),
+        fileAccessor: mockFileAccessor
+    )
 
-    await #expect(throws: SyncError.self) {
-        try await manager.sync()
+    await #expect(throws: SyncError.readFailed) {
+        try await manager.loadData()
     }
 }
 ```
+
+Each test builds its own mocks: Swift Testing runs tests in parallel by default.
 
 ## Best Practices
 
 - **Single Responsibility**: Each protocol should handle one concern — don't create "god protocols" with many methods
 - **Sendable conformance**: Required when protocols are used across actor boundaries
-- **Default parameters**: Let production code use real implementations by default; only tests need to specify mocks
+- **Default parameters**: Let production code use real implementations by default; tests pass every dependency explicitly so none silently falls back to the real one
 - **Error simulation**: Design mocks with configurable error properties for testing failure paths
 - **Only mock boundaries**: Mock external dependencies (file system, network, APIs), not internal types
 
@@ -181,6 +229,7 @@ func testReadError() async {
 - Mocking internal types that have no external dependencies
 - Using `#if DEBUG` conditionals instead of proper dependency injection
 - Forgetting `Sendable` conformance when used with actors
+- `@unchecked Sendable` on mocks with unprotected mutable state
 - Over-engineering: if a type has no external dependencies, it doesn't need a protocol
 
 ## When to Use

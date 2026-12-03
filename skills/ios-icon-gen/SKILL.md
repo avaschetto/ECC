@@ -41,6 +41,8 @@ Both methods produce a complete Xcode imageset:
   <asset-name>@3x.png     # 3x (204px default)
 ```
 
+Asset names may contain only letters, digits, `_` and `-`; both scripts reject anything else, as well as unknown options, and stop with an error if a PNG cannot be produced.
+
 ## Examples
 
 ### Step 1: Assess Requirements
@@ -149,6 +151,7 @@ Browse all: <https://icon-sets.iconify.design/>
 - **Use SF Symbols for Apple consistency** -- they match system UI perfectly
 - **Generate directly to asset catalog** -- use `--output ./Assets.xcassets/icons` to skip manual copying
 - **Verify visually** -- always preview the @2x PNG before committing
+- **Check the license** -- Iconify collections have different licenses (MIT, Apache-2.0, CC BY, GPL and others; some require attribution). Check the collection's license before shipping an icon. Exported SF Symbols are covered by Apple's SF Symbols license, which forbids their use in app icons, logos and trademarks
 
 ## Anti-Patterns
 

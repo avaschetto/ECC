@@ -200,12 +200,18 @@ class Shape {
 public:
     virtual ~Shape() = default;
     virtual double area() const = 0;  // C.121: pure interface
+
+protected:
+    // C.67: suppress public copy/move of a polymorphic base (prevents slicing)
+    Shape() = default;
+    Shape(const Shape&) = default;
+    Shape& operator=(const Shape&) = default;
 };
 
 class Circle : public Shape {
 public:
     explicit Circle(double r) : radius_(r) {}
-    double area() const override { return 3.14159 * radius_ * radius_; }
+    double area() const override { return std::numbers::pi * radius_ * radius_; }  // <numbers>, C++20
 
 private:
     double radius_;
@@ -415,7 +421,9 @@ public:
     void record(double value) { reading_ = value; }
 
 private:
-    const std::string id_;  // Con.4: never changes after construction
+    // Not `const`: a const data member disables copy/move assignment (C.12).
+    // Immutability is enforced by exposing no setter for id_.
+    std::string id_;
     double reading_{0.0};
 };
 
@@ -425,8 +433,8 @@ void display(const Sensor& s) {
 }
 
 // Con.5: Compile-time constants
-constexpr double PI = 3.14159265358979;
-constexpr int MAX_SENSORS = 256;
+constexpr double pi = std::numbers::pi;  // C++20 <numbers>; NL.9: ALL_CAPS for macros only
+constexpr int max_sensors = 256;
 ```
 
 ## Concurrency & Parallelism (CP.*)
@@ -478,10 +486,13 @@ private:
 
 ```cpp
 // CP.21: std::scoped_lock for multiple mutexes (deadlock-free)
-void transfer(Account& from, Account& to, double amount) {
+// Money as integer minor units (cents), never double: binary floating point cannot
+// represent most decimal amounts exactly. from and to must be distinct objects
+// (locking the same std::mutex twice is undefined behavior).
+void transfer(Account& from, Account& to, std::int64_t amount_cents) {
     std::scoped_lock lock(from.mutex_, to.mutex_);
-    from.balance_ -= amount;
-    to.balance_ += amount;
+    from.balance_cents_ -= amount_cents;
+    to.balance_cents_ += amount_cents;
 }
 ```
 

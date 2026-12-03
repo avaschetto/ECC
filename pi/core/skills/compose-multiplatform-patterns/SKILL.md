@@ -37,14 +37,19 @@ class ItemListViewModel(
     private val _state = MutableStateFlow(ItemListState())
     val state: StateFlow<ItemListState> = _state.asStateFlow()
 
+    private var loadJob: Job? = null
+
     fun onSearch(query: String) {
         _state.update { it.copy(searchQuery = query) }
         loadItems(query)
     }
 
     private fun loadItems(query: String) {
-        viewModelScope.launch {
-            _state.update { it.copy(isLoading = true) }
+        // Cancel the previous request: otherwise a slow older response can
+        // arrive last and overwrite the results of the newer query.
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, error = null) }
             getItems(query).fold(
                 onSuccess = { items -> _state.update { it.copy(items = items, isLoading = false) } },
                 onFailure = { e -> _state.update { it.copy(error = e.message, isLoading = false) } }
@@ -105,9 +110,9 @@ ItemListContent(
 
 ## Navigation
 
-### Type-Safe Navigation (Compose Navigation 2.8+)
+### Type-Safe Navigation (Navigation Compose 2.8+)
 
-Define routes as `@Serializable` objects:
+Define routes as `@Serializable` objects. In Compose Multiplatform, use JetBrains' multiplatform port of Navigation (`org.jetbrains.androidx.navigation:navigation-compose`); `androidx.navigation:navigation-compose` is Android-only:
 
 ```kotlin
 @Serializable data object HomeRoute
@@ -173,18 +178,21 @@ fun AppCard(
 
 ### Modifier Ordering
 
-Modifier order matters — apply in this sequence:
+Modifiers apply from the outside in, so order changes the result. There is no single correct sequence: decide what each modifier should wrap:
 
 ```kotlin
 Text(
     text = "Hello",
     modifier = Modifier
-        .padding(16.dp)          // 1. Layout (padding, size)
-        .clip(RoundedCornerShape(8.dp))  // 2. Shape
-        .background(Color.White) // 3. Drawing (background, border)
-        .clickable { }           // 4. Interaction
+        .padding(16.dp)                 // outer spacing: not clickable, no background
+        .clip(RoundedCornerShape(8.dp)) // clips what follows (background and ripple)
+        .background(Color.White)
+        .clickable { }                  // click area = clipped box, including inner padding
+        .padding(8.dp)                  // inner padding: inside background and click area
 )
 ```
+
+Typical mistakes: `padding` before `clickable` shrinks the touch target; `background` before `clip` draws an unclipped rectangle; `size` after `padding` sizes the content without the padding.
 
 ## KMP Platform-Specific UI
 
@@ -196,10 +204,17 @@ Text(
 expect fun PlatformStatusBar(darkIcons: Boolean)
 
 // androidMain
+// Accompanist's SystemUiController is deprecated: use edge-to-edge
+// (enableEdgeToEdge() in the Activity) and WindowInsetsControllerCompat.
 @Composable
 actual fun PlatformStatusBar(darkIcons: Boolean) {
-    val systemUiController = rememberSystemUiController()
-    SideEffect { systemUiController.setStatusBarColor(Color.Transparent, darkIcons) }
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as Activity).window
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = darkIcons
+        }
+    }
 }
 
 // iosMain
@@ -213,7 +228,7 @@ actual fun PlatformStatusBar(darkIcons: Boolean) {
 
 ### Stable Types for Skippable Recomposition
 
-Mark classes as `@Stable` or `@Immutable` when all properties are stable:
+With the Compose compiler Gradle plugin for Kotlin 2.0.20+, strong skipping is enabled by default: composables with unstable parameters can still be skipped (unstable values are compared by instance equality) and lambdas are remembered automatically. Stability annotations still help when you want equality-based skipping for classes the compiler cannot infer as stable (for example, classes from modules without the Compose compiler). `@Immutable` is a promise: annotating a class that actually changes leads to stale UI:
 
 ```kotlin
 @Immutable
@@ -247,13 +262,13 @@ val showScrollToTop by remember {
 }
 ```
 
-### Avoid Allocations in Recomposition
+### Avoid Repeated Work in Recomposition
 
 ```kotlin
-// BAD — new lambda and list every recomposition
+// BAD — filters the whole list on every recomposition, rows have no identity
 items.filter { it.isActive }.forEach { ActiveItem(it, onClick = { handle(it) }) }
 
-// GOOD — key each item so callbacks stay attached to the right row
+// GOOD — compute once per input, key each item so state stays attached to the right row
 val activeItems = remember(items) { items.filter { it.isActive } }
 activeItems.forEach { item ->
     key(item.id) {
@@ -286,13 +301,16 @@ fun AppTheme(
 }
 ```
 
+Dynamic color is Android 12+ only, so this code belongs in `androidMain` (or behind an `expect`/`actual`): common code cannot use `Build` or `LocalContext`.
+
 ## Anti-Patterns to Avoid
 
 - Using `mutableStateOf` in ViewModels when `MutableStateFlow` with `collectAsStateWithLifecycle` is safer for lifecycle
 - Passing `NavController` deep into composables — pass lambda callbacks instead
 - Heavy computation inside `@Composable` functions — move to ViewModel or `remember {}`
 - Using `LaunchedEffect(Unit)` as a substitute for ViewModel init — it re-runs on configuration change in some setups
-- Creating new object instances in composable parameters — causes unnecessary recomposition
+- Creating new collections or objects in composable parameters on every recomposition when a remembered or hoisted value would do
+- Launching a new request per input without cancelling the previous one — a stale response can overwrite the newer one
 
 ## References
 

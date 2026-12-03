@@ -18,7 +18,7 @@ You are a senior Swift code reviewer ensuring high standards of safety, idiomati
 
 When invoked:
 1. Run `swift build`, `swiftlint lint --quiet` (if available), and `swift test` - if any fail, stop and report
-2. Run `git diff HEAD~1 -- '*.swift'` (or `git diff main...HEAD -- '*.swift'` for PR review) to see recent Swift file changes
+2. Run `git diff --staged -- '*.swift'` and `git diff -- '*.swift'` to see local Swift changes (`git diff HEAD~1` would miss uncommitted work and include an unrelated last commit); for PR review use `git diff <base>...HEAD -- '*.swift'` against the PR's actual base branch
 3. Focus on modified `.swift` files
 4. If the project has CI or merge requirements, note that review assumes a green CI and resolved merge conflicts where applicable; call out if the diff suggests otherwise.
 5. Begin review
@@ -48,7 +48,7 @@ When invoked:
 ### HIGH - Concurrency
 
 - **Data races**: Mutable shared state without actor isolation or synchronization
-- **`@Sendable` violations**: Non-`Sendable` types crossing isolation boundaries
+- **`@Sendable` violations**: Non-`Sendable` types crossing isolation boundaries, or `@unchecked Sendable` on types whose mutable state is not protected by a lock
 - **Blocking the main actor**: Synchronous I/O or `Thread.sleep` on `@MainActor` - use `Task.sleep` and async I/O
 - **Unstructured `Task {}` without cancellation**: Fire-and-forget tasks leaking - use structured concurrency (`async let`, `TaskGroup`)
 - **Actor reentrancy issues**: Assumptions about state consistency across `await` suspension points
@@ -56,7 +56,7 @@ When invoked:
 
 ### HIGH - Memory Management
 
-- **Strong reference cycles**: Closures capturing `self` strongly in long-lived contexts - use `[weak self]` or `[unowned self]`
+- **Strong reference cycles**: Closures capturing `self` strongly in long-lived contexts - use `[weak self]`; `[unowned self]` only when `self` is guaranteed to outlive the closure (it crashes otherwise)
 - **Delegates as strong references**: Delegate properties without `weak` - causes retain cycles
 - **Closure capture lists missing**: Escaping closures without explicit capture semantics
 - **Large value type copies**: Oversized structs copied on every assignment - consider `class` or `Cow`-like patterns
@@ -65,7 +65,7 @@ When invoked:
 
 - **Large functions**: Over 50 lines
 - **Deep nesting**: More than 4 levels
-- **Wildcard switch on evolving enums**: `default:` hiding new cases - use `@unknown default`
+- **Wildcard switch on evolving enums**: `default:` hiding new cases of non-frozen enums from other modules (SDK, resilient libraries) - use `@unknown default`; for enums in your own module, switch exhaustively without `default:`
 - **Dead code**: Unused functions, imports, or variables
 - **Non-exhaustive matching**: Catch-all where explicit handling is needed
 
@@ -101,7 +101,6 @@ When invoked:
 swift build
 if command -v swiftlint >/dev/null 2>&1; then swiftlint lint --quiet; else echo "[info] swiftlint not installed - skipping lint (install via 'brew install swiftlint')"; fi
 swift test
-swift package resolve
 if command -v swift-format >/dev/null 2>&1; then swift-format lint -r . 2>&1 | head -30; else echo "[info] swift-format not installed - skipping format check"; fi
 ```
 

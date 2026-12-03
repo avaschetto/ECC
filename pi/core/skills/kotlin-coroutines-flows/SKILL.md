@@ -73,16 +73,19 @@ suspend fun syncAll() = supervisorScope {
 
 ## Flow Patterns
 
-### Cold Flow — One-Shot to Stream Conversion
+### Cold Flow — Transforming a Source Flow
 
 ```kotlin
-fun observeItems(): Flow<List<Item>> = flow {
-    // Re-emits whenever the database changes
+// Re-emits whenever the database changes (Room/SQLDelight observable query)
+fun observeItems(): Flow<List<Item>> =
     itemDao.observeAll()
         .map { entities -> entities.map { it.toDomain() } }
-        .collect { emit(it) }
-}
+
+// One-shot call exposed as a flow
+fun loadOnce(): Flow<Data> = flow { emit(api.fetch()) }
 ```
+
+Wrapping a flow in `flow { other.collect { emit(it) } }` adds nothing; apply operators directly.
 
 ### StateFlow for UI State
 
@@ -99,7 +102,7 @@ class DashboardViewModel(
 }
 ```
 
-`WhileSubscribed(5_000)` keeps the upstream active for 5 seconds after the last subscriber leaves — survives configuration changes without restarting.
+`WhileSubscribed(5_000)` keeps the upstream active for 5 seconds after the last subscriber leaves, so a configuration change (which re-subscribes within that window) does not restart it.
 
 ### Combining Multiple Flows
 
@@ -116,12 +119,15 @@ val uiState: StateFlow<HomeState> = combine(
 ### Flow Operators
 
 ```kotlin
-// Debounce search input
+// Debounce search input. `catch` goes INSIDE flatMapLatest: placed after it,
+// the first error completes the whole chain and later queries are ignored.
 searchQuery
     .debounce(300)
     .distinctUntilChanged()
-    .flatMapLatest { query -> repository.search(query) }
-    .catch { emit(emptyList()) }
+    .flatMapLatest { query ->
+        repository.search(query)
+            .catch { emit(emptyList()) } // consider surfacing the error instead of "no results"
+    }
     .collect { results -> _state.update { it.copy(results = results) } }
 
 // Retry with exponential backoff
@@ -136,12 +142,14 @@ fun fetchWithRetry(): Flow<Data> = flow { emit(api.fetch()) }
     }
 ```
 
-### SharedFlow for One-Time Events
+### One-Time Events (Effects)
+
+A `MutableSharedFlow()` with no replay **drops** events emitted while nobody collects (for example during a configuration change, or before the UI starts collecting). A `Channel` buffers them until they are collected once:
 
 ```kotlin
 class ItemListViewModel : ViewModel() {
-    private val _effects = MutableSharedFlow<Effect>()
-    val effects: SharedFlow<Effect> = _effects.asSharedFlow()
+    private val _effects = Channel<Effect>(Channel.BUFFERED)
+    val effects: Flow<Effect> = _effects.receiveAsFlow()
 
     sealed interface Effect {
         data class ShowSnackbar(val message: String) : Effect
@@ -151,21 +159,26 @@ class ItemListViewModel : ViewModel() {
     private fun deleteItem(id: String) {
         viewModelScope.launch {
             repository.delete(id)
-            _effects.emit(Effect.ShowSnackbar("Item deleted"))
+            _effects.send(Effect.ShowSnackbar("Item deleted"))
         }
     }
 }
 
-// Collect in Composable
-LaunchedEffect(Unit) {
-    viewModel.effects.collect { effect ->
-        when (effect) {
-            is Effect.ShowSnackbar -> snackbarHostState.showSnackbar(effect.message)
-            is Effect.NavigateTo -> navController.navigate(effect.route)
+// Collect in Composable, only while the UI is at least STARTED
+val lifecycleOwner = LocalLifecycleOwner.current
+LaunchedEffect(lifecycleOwner) {
+    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is Effect.ShowSnackbar -> snackbarHostState.showSnackbar(effect.message)
+                is Effect.NavigateTo -> navController.navigate(effect.route)
+            }
         }
     }
 }
 ```
+
+Many teams prefer modelling such events as state (a nullable `message` field the UI clears after showing it). Either way, decide explicitly what happens to an event emitted while the UI is not collecting.
 
 ## Dispatchers
 
@@ -180,13 +193,13 @@ withContext(Dispatchers.IO) { database.query() }
 withContext(Dispatchers.Main) { updateUi() }
 ```
 
-In KMP, use `Dispatchers.Default` and `Dispatchers.Main` (available on all platforms). `Dispatchers.IO` is JVM/Android only — use `Dispatchers.Default` on other platforms or provide via DI.
+In KMP, `Dispatchers.Default` is available on all platforms. `Dispatchers.IO` exists on JVM/Android and, since kotlinx.coroutines 1.7, on Kotlin/Native (import `kotlinx.coroutines.IO`), but not on JS/Wasm. `Dispatchers.Main` needs a platform main dispatcher (Android, Swing/JavaFX on desktop with the matching artifact, the main queue on Apple platforms). Injecting dispatchers through DI keeps code portable and testable.
 
 ## Cancellation
 
 ### Cooperative Cancellation
 
-Long-running loops must check for cancellation:
+Long-running CPU loops without suspension points must check for cancellation:
 
 ```kotlin
 suspend fun processItems(items: List<Item>) = coroutineScope {
@@ -213,7 +226,28 @@ viewModelScope.launch {
 
 ## Testing
 
+### Main Dispatcher in Tests
+
+`viewModelScope` uses `Dispatchers.Main`, which does not exist in plain JVM unit tests. Replace it with a test dispatcher that shares the scheduler of `runTest`:
+
+```kotlin
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainDispatcherRule(
+    val dispatcher: TestDispatcher = StandardTestDispatcher()
+) : TestWatcher() {
+    override fun starting(description: Description) = Dispatchers.setMain(dispatcher)
+    override fun finished(description: Description) = Dispatchers.resetMain()
+}
+
+// in the test class
+@get:Rule val mainRule = MainDispatcherRule()
+```
+
+With a `StandardTestDispatcher` set as Main, `runTest` uses the same scheduler, so `advanceUntilIdle()` also runs work launched in `viewModelScope`.
+
 ### Testing StateFlow with Turbine
+
+`StateFlow` is conflated: a collector sees only the latest value at the moment it runs, so intermediate states (like `isLoading = true`) can be skipped depending on the dispatcher. Assert on states that must be observable, or control execution with a `StandardTestDispatcher`.
 
 ```kotlin
 @Test
@@ -267,6 +301,11 @@ class FakeItemRepository : ItemRepository {
     override suspend fun getItemsByCategory(category: String): Result<List<Item>> {
         return Result.success(_items.value.filter { it.category == category })
     }
+
+    override suspend fun saveItem(item: Item): Result<Unit> {
+        _items.update { it.filterNot { old -> old.id == item.id } + item }
+        return Result.success(Unit)
+    }
 }
 ```
 
@@ -275,7 +314,8 @@ class FakeItemRepository : ItemRepository {
 - Using `GlobalScope` — leaks coroutines, no structured cancellation
 - Collecting Flows in `init {}` without a scope — use `viewModelScope.launch`
 - Using `MutableStateFlow` with mutable collections — always use immutable copies: `_state.update { it.copy(list = it.list + newItem) }`
-- Catching `CancellationException` — let it propagate for proper cancellation
+- Catching `CancellationException` (also indirectly via `catch (e: Exception)` or `runCatching` in suspend code) — rethrow it
+- `catch { emit(emptyList()) }` after the whole chain — it hides errors as empty data and completes the flow
 - Using `flowOn(Dispatchers.Main)` to collect — collection dispatcher is the caller's dispatcher
 - Creating `Flow` in `@Composable` without `remember` — recreates the flow every recomposition
 

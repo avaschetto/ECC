@@ -68,7 +68,7 @@ Rules of thumb:
 | Constants, enum values | `CONSTANT_CASE` | `MAX_LIVES` |
 | Signals | past-tense `snake_case` | `health_changed` |
 
-Order inside a script (from the official style guide): `class_name`, `extends`, doc comment, signals, enums, constants, `@export` vars, public vars, private vars, `@onready` vars, then methods. Put built-in callbacks (`_init`, `_ready`, `_process`) before your own methods.
+Order inside a script (from the official style guide): `@tool`, `class_name`, `extends`, doc comment, signals, enums, constants, `@export` vars, public vars, private vars, `@onready` vars, then methods. Put built-in callbacks (`_init`, `_ready`, `_process`) before your own methods.
 
 ## Scene and Node Design
 
@@ -101,7 +101,13 @@ signal changed(current: int, maximum: int)
 
 @export var maximum: int = 10                  # tweakable per scene in the inspector
 
-var current: int = maximum
+var current: int = 0
+
+
+func _ready() -> void:
+	# Not `var current: int = maximum`: member initialisers run when the object is
+	# created, before the scene applies the inspector value of `maximum`.
+	current = maximum
 
 
 func damage(amount: int) -> void:

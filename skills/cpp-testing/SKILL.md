@@ -158,12 +158,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
-# Prefer project-locked versions. If using a tag, use a pinned version per project policy.
+# Prefer project-locked versions. FetchContent downloads at configure time; if you
+# fetch, pin the tag AND the archive hash (URL_HASH) so a changed archive fails the build.
 set(GTEST_VERSION v1.17.0) # Adjust to project policy.
 FetchContent_Declare(
   googletest
   # Google Test framework (official repository)
   URL https://github.com/google/googletest/archive/refs/tags/${GTEST_VERSION}.zip
+  # URL_HASH SHA256=<sha256 of the archive>  # record once and check in
 )
 FetchContent_MakeAvailable(googletest)
 
@@ -238,12 +240,25 @@ Clang + llvm-cov:
 ```bash
 cmake -S . -B build-llvm -DENABLE_COVERAGE=ON -DCMAKE_CXX_COMPILER=clang++
 cmake --build build-llvm -j
-LLVM_PROFILE_FILE="build-llvm/default.profraw" ctest --test-dir build-llvm
-llvm-profdata merge -sparse build-llvm/default.profraw -o build-llvm/default.profdata
+# gtest_discover_tests runs each test case as a separate process from the test's
+# working directory: a single relative file name is overwritten by every test.
+# Use an absolute path with %p (PID) and merge all profiles.
+mkdir -p "$PWD/build-llvm/profiles"
+LLVM_PROFILE_FILE="$PWD/build-llvm/profiles/%p.profraw" ctest --test-dir build-llvm
+llvm-profdata merge -sparse build-llvm/profiles/*.profraw -o build-llvm/default.profdata
 llvm-cov report build-llvm/example_tests -instr-profile=build-llvm/default.profdata
 ```
 
 ## Sanitizers
+
+Notes that decide whether a sanitizer run means anything:
+
+- ASan and TSan cannot be combined in one build; use separate build directories.
+- UBSan prints a diagnostic and continues by default, so the test still passes.
+  Add `-fno-sanitize-recover=undefined` (or run with `UBSAN_OPTIONS=halt_on_error=1`)
+  so undefined behavior fails the test.
+- `add_compile_options` only affects targets created after it in the same directory:
+  put this block before `add_executable` / `FetchContent_MakeAvailable`.
 
 ```cmake
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
@@ -255,7 +270,7 @@ if(ENABLE_ASAN)
   add_link_options(-fsanitize=address)
 endif()
 if(ENABLE_UBSAN)
-  add_compile_options(-fsanitize=undefined -fno-omit-frame-pointer)
+  add_compile_options(-fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=undefined)
 endif()
 if(ENABLE_TSAN)
@@ -305,7 +320,8 @@ Only use if the project already supports LLVM/libFuzzer or a property-testing li
 - **libFuzzer**: best for pure functions with minimal I/O.
 - **RapidCheck**: property-based tests to validate invariants.
 
-Minimal libFuzzer harness (pseudocode: replace ParseConfig):
+Minimal libFuzzer harness (pseudocode: replace ParseConfig). Build with Clang and
+`-fsanitize=fuzzer,address`; the harness must not define its own `main`.
 
 ```cpp
 #include <cstddef>
