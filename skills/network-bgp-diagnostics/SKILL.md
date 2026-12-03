@@ -160,9 +160,10 @@ def parse_bgp_summary(raw: str) -> list[dict[str, Any]]:
     return rows
 ```
 
-Treat an empty result as "parser or command failed", never as "no peers". Some
-platforms wrap long IPv6 neighbor lines onto two lines; those still need a
-platform-specific parser. Prefer structured parser output when available (JSON on
+Treat an empty result as "parser or command failed", never as "no peers". When a
+long IPv6 neighbor wraps onto the next line (IOS and FRR put the remaining columns
+on an indented second line), the regex still matches because `\s+` after the
+neighbor spans the line break; check other wrapping formats on the platform. Prefer structured parser output when available (JSON on
 FRR, see below), but store raw output with the incident record because BGP
 summary formats vary by platform and address family.
 
