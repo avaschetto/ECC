@@ -33,7 +33,7 @@ You are an expert PostgreSQL database specialist focused on query optimization, 
 psql "$DATABASE_URL"
 psql "$DATABASE_URL" -X -c "SELECT query, mean_exec_time, calls FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 10;"   # needs the pg_stat_statements extension
 psql "$DATABASE_URL" -X -c "SELECT relname, pg_size_pretty(pg_total_relation_size(relid)) FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC;"
-psql "$DATABASE_URL" -X -c "SELECT relname, indexrelname, idx_scan, idx_tup_read FROM pg_stat_user_indexes ORDER BY idx_scan ASC;"   # rarely used indexes first"
+psql "$DATABASE_URL" -X -c "SELECT relname, indexrelname, idx_scan, idx_tup_read FROM pg_stat_user_indexes ORDER BY idx_scan ASC;"   # rarely used indexes first
 ```
 
 ## Review Workflow

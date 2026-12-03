@@ -321,7 +321,9 @@ kubectl create secret generic my-app-secrets \
   --from-file=db-password=./db-password.txt \
   --namespace=my-namespace \
   --dry-run=client -o yaml \
-  | kubeseal --format yaml > my-app-secrets.sealed.yaml     # or: sops --encrypt
+  | kubeseal --format yaml > my-app-secrets.sealed.yaml
+# or, with SOPS 3.10+ (reads stdin; the name selects the .sops.yaml rule and format):
+#   ... | sops encrypt --filename-override my-app-secrets.enc.yaml > my-app-secrets.enc.yaml
 ```
 
 ```yaml
@@ -353,7 +355,7 @@ resources:
 ```
 
 - Always set requests (scheduling, HPA) and a memory limit: memory is not compressible, and above the limit the container is OOM-killed.
-- Memory limit = request gives predictable behavior; a higher limit overcommits the node and risks node-pressure evictions.
+- A memory limit close to the request gives predictable behavior; a limit far above it overcommits the node and risks node-pressure evictions.
 - CPU limits cause throttling even when the node is idle; many teams set CPU requests only, or generous CPU limits, for latency-sensitive services. Use CPU limits where noisy-neighbor isolation or a namespace `LimitRange`/quota requires them.
 
 **Rules of thumb:**

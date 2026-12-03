@@ -107,11 +107,12 @@ Use AS-path regex carefully. `_65001_` matches AS 65001 as a token. Plain
 import re
 from typing import Any
 
-# Neighbor may be IPv4, IPv6, or (FRR) an interface name; the remote AS may be
-# asdot (65000.100); the last column may be a state with spaces ("Idle (Admin)")
-# or, on FRR, the prefix count followed by PfxSnt and Desc columns.
+# Neighbor may be IPv4, IPv6, or (FRR) an interface or "hostname(interface)";
+# the remote AS may be asdot (65000.100); the last column may be a state with
+# spaces ("Idle (Admin)") or, on FRR, the prefix count followed by PfxSnt and
+# Desc columns.
 BGP_SUMMARY_RE = re.compile(
-    r"^(?P<neighbor>[0-9A-Fa-f:.]+|[A-Za-z][\w./-]*)\s+"
+    r"^(?P<neighbor>(?:[0-9A-Fa-f:.]+|[A-Za-z][\w./-]*)(?:\([\w./-]+\))?)\s+"
     r"(?P<version>\d+)\s+"
     r"(?P<remote_as>[\d.]+)\s+"
     r"(?P<msg_rcvd>\d+)\s+"
@@ -129,19 +130,23 @@ def parse_bgp_summary(raw: str) -> list[dict[str, Any]]:
     for match in BGP_SUMMARY_RE.finditer(raw):
         state_or_prefixes = match.group("state_or_prefixes")
         first = state_or_prefixes.split()[0]
+        policy_blocked = False
         if first.isdigit():
             state = "Established"
             prefixes_received = int(first)
         else:
-            # Keep "Idle (Admin)" whole, drop trailing FRR columns (PfxSnt, Desc);
-            # FRR prints "(Policy)" for an eBGP peer blocked by ebgp-requires-policy
+            # Keep "Idle (Admin)" whole, drop trailing FRR columns (PfxSnt, Desc)
             state = re.match(r"[^\s(]\S*(?:\s+\([^)]*\))?|\S+", state_or_prefixes).group(0)
             prefixes_received = None
+            if state == "(Policy)":
+                # FRR: session up, but ebgp-requires-policy blocks all routes
+                state, policy_blocked = "Established", True
         rows.append({
             "neighbor": match.group("neighbor"),
-            "remote_as": match.group("remote_as"),
+            "remote_as": match.group("remote_as"),  # str: asdot "65000.100"
             "state": state,
             "prefixes_received": prefixes_received,
+            "policy_blocked": policy_blocked,
             "uptime": match.group("uptime"),
         })
     if not rows:
@@ -168,7 +173,8 @@ exist there or mean something else:
 | `show running-config \| section router bgp` | `vtysh -c 'show running-config'` and read the `router bgp` block |
 
 - `Established` with `(Policy)` instead of a prefix count on an eBGP neighbor:
-  since FRR 7.4 `bgp ebgp-requires-policy` is on by default, and an eBGP
+  since FRR 7.4 `bgp ebgp-requires-policy` is on by default (traditional
+  profile; off with `frr defaults datacenter`), and an eBGP
   neighbor without an inbound/outbound route-map exchanges nothing. Check for a
   route-map on the neighbor before suspecting the peer.
 - Prefer `show bgp summary json` (also `show bgp vrf all summary json`,

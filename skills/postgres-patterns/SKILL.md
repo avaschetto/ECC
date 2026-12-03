@@ -73,7 +73,7 @@ CREATE POLICY policy ON orders
   USING (user_id = (SELECT current_setting('app.user_id')::bigint));
 ```
 
-Index the policy column (`user_id`). Table owners and superusers bypass RLS unless `ALTER TABLE ... FORCE ROW LEVEL SECURITY` is set; connect the app with a non-owner role.
+Index the policy column (`user_id`). Superusers and roles with `BYPASSRLS` always bypass RLS; table owners bypass it unless `ALTER TABLE ... FORCE ROW LEVEL SECURITY` is set. Connect the application with a role that is neither the owner nor a superuser.
 
 **UPSERT:**
 ```sql

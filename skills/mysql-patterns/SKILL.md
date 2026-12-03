@@ -29,7 +29,7 @@ Start by identifying the engine and version:
 ```sql
 SELECT VERSION();
 SHOW VARIABLES LIKE 'version_comment';
-SHOW STATUS LIKE 'wsrep_cluster_size';   -- non-empty only on Galera nodes
+SHOW STATUS LIKE 'wsrep_cluster_size';   -- > 0 only on an active Galera node
 ```
 
 Keep MySQL and MariaDB guidance separate when syntax differs:
@@ -161,9 +161,10 @@ Back it with an index that matches the cursor:
 CREATE INDEX idx_products_created_id ON products (created_at, id);
 ```
 
-The row-constructor form `WHERE (created_at, id) < (?, ?)` is equivalent; MySQL
-5.7+ turns it into an index range, but MariaDB may not, so the expanded form
-above is the safe choice across both. Check with `EXPLAIN` on the target engine.
+The row-constructor form `WHERE (created_at, id) < (?, ?)` is equivalent, but
+with inequalities on row constructors the optimizer may not use the full index
+on either engine, so the expanded form above is the safe choice. Check with
+`EXPLAIN` on the target engine.
 
 Do not use deep `OFFSET` pagination on large tables; it makes the server scan
 and discard rows before returning the page.
@@ -341,7 +342,7 @@ SET GLOBAL long_query_time = 1;
   applies to **one node only**: repeat per node or use the config file.
 - Avoid `log_queries_not_using_indexes` on production: it logs every scan of
   small tables and can fill the disk. If needed, pair it with
-  `log_throttle_queries_not_using_indexes` and enable it for a bounded window.
+  `log_throttle_queries_not_using_indexes` (MySQL) and enable it for a bounded window.
 
 Executing plans: MySQL 8.0.18+ has `EXPLAIN ANALYZE`; MariaDB uses
 `ANALYZE [FORMAT=JSON] SELECT ...` instead. Both **execute** the statement and

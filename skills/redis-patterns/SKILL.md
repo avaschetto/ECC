@@ -49,7 +49,7 @@ def get_product(product_id: int):
     cache_key = f"product:{product_id}"
     cached = r.get(cache_key)
 
-    if cached is not None:          # an empty string or "0" is still a hit
+    if cached is not None:          # an empty string is still a hit
         return json.loads(cached)
 
     product = db.query("SELECT * FROM products WHERE id = %s", product_id)

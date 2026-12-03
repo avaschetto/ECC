@@ -399,7 +399,7 @@ Watch also for `undefined` filter values: Prisma treats `where: { authorId: unde
 | `migrate deploy` in CI/CD, `migrate dev` only locally | `migrate dev` can reset the DB on drift |
 | Map entities to response DTOs | Prevents leaking internal fields |
 | Catch `PrismaClientKnownRequestError` at service boundary | Translate to domain errors |
-| Prefer `*OrThrow` methods over manual null checks | Throws P2025 automatically; use `findFirstOrThrow` on Prisma < 5 when filtering non-unique fields |
+| Prefer `*OrThrow` methods over manual null checks | Throws P2025 automatically; use `findFirstOrThrow` when no unique field is in `where` (on Prisma < 5, also when combining a unique field with extra filters) |
 | `connection_limit=1` + external pooler in serverless | Prevents connection exhaustion |
 | Always provide a defined `where` on `deleteMany`/`updateMany` | Prevents accidental table-wide changes |
 | Set `updatedAt: new Date()` manually in `updateMany` | `@updatedAt` skips bulk writes |
