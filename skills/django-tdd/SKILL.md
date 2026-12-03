@@ -165,6 +165,12 @@ def authenticated_api_client(api_client, user):
     """Return authenticated API client."""
     api_client.force_authenticate(user=user)
     return api_client
+
+@pytest.fixture
+def category(db):
+    """Return a saved category (factories are defined below)."""
+    from tests.factories import CategoryFactory
+    return CategoryFactory()
 ```
 
 ## Factory Boy
